@@ -222,7 +222,6 @@ int teei_log_fn(void *work)
 		}
 
 		msleep(20);
-#ifdef CONFIG_MICROTRUST_TZ_LOG
 		tz_driver_dump_logs(s);
 	}
 
