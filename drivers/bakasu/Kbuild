@@ -6,7 +6,7 @@ kernelsu-objs += feature/sucompat.o
 kernelsu-objs += feature/kernel_umount.o
 kernelsu-objs += feature/sulog.o
 kernelsu-objs += feature/adb_root.o
-kernelsu-objs += feature/selinux_hide.o
+kernelsu-objs += feature/selinux_hide/selinux_hide.o
 kernelsu-objs += feature/shell_su_adb_only.o
 kernelsu-objs += feature/module_blacklist.o
 kernelsu-objs += hook/setuid_hook.o
@@ -67,13 +67,13 @@ KSU_SRC := $(realpath $(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 # In-tree copy: drivers/bakasu has no .git of its own, so every version field
 # is pinned statically instead of being derived from git history. On sync,
 # update BAKASU_REV_COUNT (facts) and re-check KSU_VERSION together. Upstream
-# formula: KSU_VERSION = 30000 + rev-count + 700 (= 35257 at rev 4557), and the
+# formula: KSU_VERSION = 30000 + rev-count + 700 (= 35304 at rev 4604), and the
 # installed manager APK must report versionCode >= KSU_VERSION or root dies
 # with "manager needs update" (docs/issues/0008).
-BAKASU_REV_COUNT := 4557
-KSU_VERSION := 35257
+BAKASU_REV_COUNT := 4604
+KSU_VERSION := 35304
 KSU_TAG_NAME := v4.2.0-rc3
-KSU_COMMIT_SHA := 516d3e87
+KSU_COMMIT_SHA := 8b98ae91
 KSU_BRANCH_NAME := main
 
 # call subst to process placeholders
