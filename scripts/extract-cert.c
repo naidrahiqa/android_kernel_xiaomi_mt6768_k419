@@ -21,13 +21,17 @@
 #include <openssl/bio.h>
 #include <openssl/pem.h>
 #include <openssl/err.h>
-#include <openssl/engine.h>
+#include <openssl/opensslv.h>
 
 /*
- * OpenSSL 3.0 deprecates the OpenSSL's ENGINE API.
- *
- * Remove this if/when that API is no longer used
+ * OpenSSL 3.0 deprecates the OpenSSL's ENGINE API, and OpenSSL 4.0 removes
+ * it altogether.  Keep PKCS#11 support for older libraries only.
  */
+#if !defined(OPENSSL_IS_BORINGSSL) && OPENSSL_VERSION_NUMBER < 0x40000000L
+#include <openssl/engine.h>
+#define HAVE_ENGINE_PKCS11
+#endif
+
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
 #define PKEY_ID_PKCS7 2
@@ -56,7 +60,7 @@ static void display_openssl_errors(int l)
 	}
 }
 
-#ifndef OPENSSL_IS_BORINGSSL
+#ifdef HAVE_ENGINE_PKCS11
 static void drain_openssl_errors(void)
 {
 	const char *file;
@@ -121,8 +125,8 @@ int main(int argc, char **argv)
 		fclose(f);
 		exit(0);
 	} else if (!strncmp(cert_src, "pkcs11:", 7)) {
-#ifdef OPENSSL_IS_BORINGSSL
-		ERR(1, "BoringSSL does not support extracting from PKCS#11");
+#ifndef HAVE_ENGINE_PKCS11
+		ERR(1, "This OpenSSL build does not support extracting from PKCS#11");
 		exit(1);
 #else
 		ENGINE *e;
