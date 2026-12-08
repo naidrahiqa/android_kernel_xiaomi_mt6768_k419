@@ -200,14 +200,22 @@ void apply_kernelsu_rules()
     struct policydb *oldpolicydb, *newpolicydb, *tmpdb;
 
     oldpolicydb = kcalloc(2, sizeof(*oldpolicydb), GFP_KERNEL);
+    if (!oldpolicydb) {
+        pr_err("failed to allocate policydb workspace\n");
+        return;
+    }
     newpolicydb = oldpolicydb + 1;
     db = newpolicydb;
 
     backup_policydb = kzalloc(sizeof(*backup_policydb), GFP_KERNEL);
+    if (!backup_policydb) {
+        pr_err("failed to allocate backup policydb\n");
+        kfree(oldpolicydb);
+        return;
+    }
 
     ksu_lock_sel_mutex_legacy();
 
-retry:
     len = ksu_dup_policydb(policydb_ptr, backup_policydb);
     pr_info("len of ksu_dup_policydb (backup_db) output: %d", len);
     if (len < 0) {
@@ -238,6 +246,7 @@ retry:
         }
     }
 
+retry:
     len = ksu_dup_policydb(policydb_ptr, db);
     pr_info("len of ksu_dup_policydb output: %d", len);
 
@@ -720,6 +729,10 @@ retry:
     struct policydb *oldpolicydb, *newpolicydb, *tmpdb;
 
     oldpolicydb = kcalloc(2, sizeof(*oldpolicydb), GFP_KERNEL);
+    if (!oldpolicydb) {
+        ret = -ENOMEM;
+        goto out_free;
+    }
     newpolicydb = oldpolicydb + 1;
     db = newpolicydb;
 
@@ -736,7 +749,7 @@ retry:
     if (len < 0) {
         kfree(oldpolicydb);
         ret = len;
-        goto out_free;
+        goto out_unlock;
     }
 #endif
 
@@ -852,12 +865,11 @@ out_unlock:
 
     /* Free buffer */
     kfree(oldpolicydb);
+out_unlock:
+    ksu_unlock_sel_mutex_legacy();
 #endif
 out_free:
     vfree(payload);
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && !defined(KSU_COMPAT_HAS_POLICY_MUTEX)
-    ksu_unlock_sel_mutex_legacy();
-#endif
 
     return ret;
 
@@ -865,7 +877,7 @@ out_free:
 out_drop_new_policy:
     ksu_destroy_policydb(newpolicydb);
     kfree(oldpolicydb);
-    goto out_free;
+    goto out_unlock;
 #endif
 }
 
