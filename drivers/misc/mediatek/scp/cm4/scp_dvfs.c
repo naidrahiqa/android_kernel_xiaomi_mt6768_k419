@@ -580,18 +580,18 @@ int scp_request_freq(void)
 	return 0;
 }
 
-void wait_scp_dvfs_init_done(void)
+int wait_scp_dvfs_init_done(void)
 {
-	int count = 0;
+	unsigned long deadline = jiffies + msecs_to_jiffies(3000);
 
-	while (g_scp_dvfs_init_flag != 1) {
-		mdelay(1);
-		count++;
-		if (count > 3000) {
+	while (READ_ONCE(g_scp_dvfs_init_flag) != 1) {
+		if (time_after_eq(jiffies, deadline)) {
 			pr_err("SCP dvfs driver init fail\n");
-			WARN_ON(1);
+			return -ETIMEDOUT;
 		}
+		msleep(10);
 	}
+	return 0;
 }
 
 int scp_pll_ctrl_set(unsigned int pll_ctrl_flag, unsigned int pll_sel)
@@ -1715,7 +1715,7 @@ static int __init mt_scp_dvfs_pdrv_probe(struct platform_device *pdev)
 pass:
 	kfree(buf);
 
-	g_scp_dvfs_init_flag = 1;
+	WRITE_ONCE(g_scp_dvfs_init_flag, 1);
 
 	return 0;
 fail:
@@ -1777,7 +1777,8 @@ int __init scp_dvfs_init(void)
 
 #ifdef CONFIG_PROC_FS
 	/* init proc */
-	if (mt_scp_dvfs_create_procfs()) {
+	ret = mt_scp_dvfs_create_procfs();
+	if (ret) {
 		pr_err("mt_scp_dvfs_create_procfs fail..\n");
 		goto fail;
 	}
@@ -1810,7 +1811,7 @@ int __init scp_dvfs_init(void)
 	return 0;
 fail:
 	WARN_ON(1);
-	return -1;
+	return ret;
 }
 
 void __exit scp_dvfs_exit(void)
