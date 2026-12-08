@@ -468,6 +468,7 @@ void do_persistent_allow_list(void *unused)
     struct file *fp = NULL;
     loff_t off = 0;
     int i;
+    bool ok = true;
 
     const struct cred *saved = override_creds(ksu_cred);
     fp = filp_open(KERNEL_SU_ALLOWLIST, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -480,11 +481,13 @@ void do_persistent_allow_list(void *unused)
     // store magic and version
     if (ksu_kernel_write_compat(fp, &magic, sizeof(magic), &off) != sizeof(magic)) {
         pr_err("save_allow_list write magic failed.\n");
+        ok = false;
         goto out;
     }
 
     if (ksu_kernel_write_compat(fp, &version, sizeof(version), &off) != sizeof(version)) {
         pr_err("save_allow_list write version failed.\n");
+        ok = false;
         goto out;
     }
 
@@ -493,11 +496,23 @@ void do_persistent_allow_list(void *unused)
         pr_info("save allow list, name: %s uid :%d, allow: %d\n", p->profile.key, p->profile.curr_uid,
                 p->profile.allow_su);
 
-        ksu_kernel_write_compat(fp, &p->profile, sizeof(p->profile), &off);
+        if (ksu_kernel_write_compat(fp, &p->profile, sizeof(p->profile), &off) !=
+            sizeof(p->profile)) {
+            pr_err("save_allow_list write profile failed: uid %d\n", p->profile.curr_uid);
+            ok = false;
+            break;
+        }
     }
     mutex_unlock(&allowlist_mutex);
 
 out:
+    if (!ok) {
+        // A valid header with a truncated tail would be loaded as a partial policy.
+        int err = vfs_truncate(&fp->f_path, 0);
+
+        if (err)
+            pr_err("save_allow_list truncate failed: %d\n", err);
+    }
     revert_creds(saved);
     filp_close(fp, 0);
 }
