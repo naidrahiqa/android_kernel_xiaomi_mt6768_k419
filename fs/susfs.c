@@ -1571,6 +1571,7 @@ void susfs_spoof_cmdline_or_bootconfig(struct seq_file *m) {
 static DEFINE_MUTEX(susfs_mutex_lock_open_redirect);
 static DEFINE_HASHTABLE(OPEN_REDIRECT_HLIST, 14);
 DEFINE_SRCU(susfs_srcu_open_redirect);
+DEFINE_STATIC_KEY_FALSE(susfs_open_redirect_enabled);
 
 void susfs_add_open_redirect(void __user **user_info) {
 	struct st_susfs_open_redirect info = {0};
@@ -1669,6 +1670,8 @@ void susfs_add_open_redirect(void __user **user_info) {
 	strscpy(new_entry_redirected->info.target_pathname, info.redirected_pathname, SUSFS_MAX_LEN_PATHNAME - 1);
 	strscpy(new_entry_redirected->info.redirected_pathname, info.target_pathname, SUSFS_MAX_LEN_PATHNAME - 1);
 
+	/* Disable atomic opens before a redirect inode becomes visible. */
+	static_branch_enable(&susfs_open_redirect_enabled);
 	// check for existing entries, delete it first if so
 	mutex_lock(&susfs_mutex_lock_open_redirect);
 	/* A reverse entry must belong to exactly one forward rule. */
