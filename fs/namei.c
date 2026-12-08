@@ -56,6 +56,7 @@ extern const struct qstr susfs_fake_qstr_name;
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 extern struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode);
+extern struct static_key_false susfs_open_redirect_enabled;
 #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 
 /* [Feb-1997 T. Schoebel-Theuer]
@@ -3455,6 +3456,11 @@ skip_orig_flow:
 		goto no_open;
 	}
 
+#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+	/* Resolve the inode before any filesystem open can change it. */
+	if (static_branch_unlikely(&susfs_open_redirect_enabled))
+		goto no_open;
+#endif
 	if (dir_inode->i_op->atomic_open) {
 		error = atomic_open(nd, dentry, path, file, op, open_flag,
 				    mode);
@@ -3510,7 +3516,8 @@ out_dput:
  * Handle the last step of open()
  */
 static int do_last(struct nameidata *nd,
-		   struct file *file, const struct open_flags *op)
+		   struct file *file, const struct open_flags *op,
+		   struct filename **redirected)
 {
 	struct dentry *dir = nd->path.dentry;
 	kuid_t dir_uid = nd->inode->i_uid;
@@ -3672,6 +3679,16 @@ finish_open:
 		got_write = true;
 	}
 finish_open_created:
+#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+	if (redirected && nd->dfd != -1 &&
+	    SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(nd->path.dentry->d_inode)) {
+		*redirected = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);
+		if (*redirected) {
+			error = IS_ERR(*redirected) ? PTR_ERR(*redirected) : -EAGAIN;
+			goto out;
+		}
+	}
+#endif
 	error = may_open(&nd->path, acc_mode, open_flag);
 	if (error)
 		goto out;
@@ -3823,9 +3840,9 @@ static int do_o_path(struct nameidata *nd, unsigned flags, struct file *file)
 static struct file *path_openat(struct nameidata *nd,
 			const struct open_flags *op, unsigned flags)
 {
+	struct filename *fake_filename = NULL;
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 	int old_dfd = nd->dfd;
-	struct filename *fake_filename = NULL;
 	struct filename *old_name = nd->name;
 #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 	struct file *file;
@@ -3842,37 +3859,22 @@ static struct file *path_openat(struct nameidata *nd,
 	} else {
 		const char *s = path_init(nd, flags);
 		while (!(error = link_path_walk(s, nd)) &&
-			(error = do_last(nd, file, op)) > 0) {
+			(error = do_last(nd, file, op, &fake_filename)) > 0) {
 			nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
 			s = trailing_symlink(nd);
 		}
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-		if (!error && old_dfd != -1 &&
-			SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(nd->path.dentry->d_inode))
-		{
-			fake_filename = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);
-			if (fake_filename && !IS_ERR(fake_filename)) {
-				const char *new_s = NULL;
-				struct file *new_file;
+		if (fake_filename && !IS_ERR(fake_filename)) {
+			const char *new_s;
 
-				terminate_walk(nd);
-				new_file = alloc_empty_file(op->open_flag, current_cred());
-				if (IS_ERR(new_file)) {
-					fput(file);
-					putname(fake_filename);
-					return new_file;
-				}
-				fput(file);
-				file = new_file;
-
-				restore_nameidata();
-				set_nameidata(nd, old_dfd, fake_filename);
-				new_s = path_init(nd, flags);
-				while (!(error = link_path_walk(new_s, nd)) &&
-					(error = do_last(nd, file, op)) > 0) {
-					nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
-					new_s = trailing_symlink(nd);
-				}
+			terminate_walk(nd);
+			restore_nameidata();
+			set_nameidata(nd, old_dfd, fake_filename);
+			new_s = path_init(nd, flags);
+			while (!(error = link_path_walk(new_s, nd)) &&
+				(error = do_last(nd, file, op, NULL)) > 0) {
+				nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
+				new_s = trailing_symlink(nd);
 			}
 		}
 #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
