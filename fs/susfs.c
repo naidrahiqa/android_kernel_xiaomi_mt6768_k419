@@ -1630,6 +1630,10 @@ void susfs_add_open_redirect(void __user **user_info) {
 		info.err = -EINVAL;
 		goto out_path_put_target_path;
 	}
+	if (redirected_inode == target_inode) {
+		info.err = -EINVAL;
+		goto out_path_put_target_path;
+	}
 
 	new_entry_target = kzalloc(sizeof(struct st_susfs_open_redirect_hlist), GFP_KERNEL);
 	if (!new_entry_target) {
@@ -1667,8 +1671,25 @@ void susfs_add_open_redirect(void __user **user_info) {
 
 	// check for existing entries, delete it first if so
 	mutex_lock(&susfs_mutex_lock_open_redirect);
+	/* A reverse entry must belong to exactly one forward rule. */
+	hash_for_each_possible_safe(OPEN_REDIRECT_HLIST, tmp_entry_redirected,
+			tmp_hlist_node, node, redirected_inode->i_ino) {
+		if (tmp_entry_redirected->target_ino != redirected_inode->i_ino ||
+		    tmp_entry_redirected->target_dev != redirected_inode->i_sb->s_dev)
+			continue;
+		if (!tmp_entry_redirected->reversed_lookup_only ||
+		    tmp_entry_redirected->redirected_ino != target_inode->i_ino ||
+		    tmp_entry_redirected->redirected_dev != target_inode->i_sb->s_dev) {
+			mutex_unlock(&susfs_mutex_lock_open_redirect);
+			info.err = -EEXIST;
+			kfree(new_entry_redirected);
+			kfree(new_entry_target);
+			goto out_path_put_target_path;
+		}
+	}
 	hash_for_each_possible_safe(OPEN_REDIRECT_HLIST, tmp_entry_target, tmp_hlist_node, node, target_inode->i_ino) {
-		if (!strcmp(tmp_entry_target->info.target_pathname, info.target_pathname)) {
+		if (tmp_entry_target->target_ino == target_inode->i_ino &&
+		    tmp_entry_target->target_dev == target_inode->i_sb->s_dev) {
 			if (tmp_entry_target->reversed_lookup_only) {
 				SUSFS_LOGE("duplicated '%s' cannot be removed/added because it is used for reversed lookup only\n", info.target_pathname);
 				mutex_unlock(&susfs_mutex_lock_open_redirect);
@@ -1684,8 +1705,13 @@ void susfs_add_open_redirect(void __user **user_info) {
 	}
 
 	if (is_first_dup_found) {
-		hash_for_each_possible_safe(OPEN_REDIRECT_HLIST, tmp_entry_redirected, tmp_hlist_node, node, redirected_inode->i_ino) {
-			if (!strcmp(tmp_entry_redirected->info.target_pathname, info.redirected_pathname)) {
+		hash_for_each_possible_safe(OPEN_REDIRECT_HLIST, tmp_entry_redirected,
+				tmp_hlist_node, node, tmp_entry_target->redirected_ino) {
+			if (tmp_entry_redirected->reversed_lookup_only &&
+			    tmp_entry_redirected->target_ino == tmp_entry_target->redirected_ino &&
+			    tmp_entry_redirected->target_dev == tmp_entry_target->redirected_dev &&
+			    tmp_entry_redirected->redirected_ino == tmp_entry_target->target_ino &&
+			    tmp_entry_redirected->redirected_dev == tmp_entry_target->target_dev) {
 				is_second_dup_found = true;
 				hash_del_rcu(&tmp_entry_redirected->node);
 				break;
