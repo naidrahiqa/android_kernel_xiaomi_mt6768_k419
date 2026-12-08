@@ -292,7 +292,7 @@ static void ktd_parse_dt(struct device *dev, struct ktd3137_chip *chip)
 
 static int ktd3137_bl_enable_channel(struct ktd3137_chip *chip)
 {
-	int ret;
+	int ret = 0;
 	struct ktd3137_bl_pdata *pdata = chip->pdata;
 
 	if (pdata->channel == 0) {
@@ -304,6 +304,9 @@ static int ktd3137_bl_enable_channel(struct ktd3137_chip *chip)
 		ret = ktd3137_masked_write(chip->client, REG_PWM, 0x9F, 0x9F);
 	} else if (pdata->channel == 2) {
 		ret = ktd3137_masked_write(chip->client, REG_PWM, 0x9B, 0x1B);
+	} else {
+		pr_err("unsupported bl-channel %d\n", pdata->channel);
+		ret = -EINVAL;
 	}
 
 	return ret;
