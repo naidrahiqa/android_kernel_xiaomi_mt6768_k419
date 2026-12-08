@@ -204,9 +204,12 @@ static int __init boeffla_wl_blocker_init(void)
 		strlcpy(tbl->names[i], default_wls[i], MAX_WL_NAME_LEN);
 		tbl->count++;
 	}
-	RCU_INIT_POINTER(wl_table, tbl);
-
+	/* The new sysfs store must not replace the table before publication. */
+	mutex_lock(&wl_update_mutex);
 	ret = misc_register(&boeffla_wl_blocker_dev);
+	if (!ret)
+		rcu_assign_pointer(wl_table, tbl);
+	mutex_unlock(&wl_update_mutex);
 	if (ret) {
 		pr_err("boeffla_wl_blocker: failed to register misc device\n");
 		kfree(tbl);
@@ -214,7 +217,7 @@ static int __init boeffla_wl_blocker_init(void)
 	}
 
 	pr_info("boeffla_wl_blocker: Generic Wakelock Blocker v%s initialized (%d default wls)\n",
-		BOEFFLA_WL_BLOCKER_VERSION, tbl->count);
+		BOEFFLA_WL_BLOCKER_VERSION, (int)ARRAY_SIZE(default_wls));
 	return 0;
 }
 late_initcall(boeffla_wl_blocker_init);
