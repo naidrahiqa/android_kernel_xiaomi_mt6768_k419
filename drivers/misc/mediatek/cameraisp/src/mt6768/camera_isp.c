@@ -5192,6 +5192,22 @@ static unsigned long long gPrevSofTimestp[ISP_IRQ_TYPE_AMOUNT];
 
 static struct S_START_T gSTime[ISP_IRQ_TYPE_AMOUNT] = {{0} };
 
+/*
+ * The camera HAL asks for the first SOF of the current stream through
+ * ISP_GET_START_TIME and uses it as its time base, so this is functional
+ * state rather than logging: it has to be recorded even when interrupt
+ * logging is off.
+ */
+static void ISP_UpdateStartTime(unsigned int module, unsigned int sec,
+				unsigned int usec)
+{
+	if (!g1stSof[module])
+		return;
+
+	gSTime[module].sec = sec;
+	gSTime[module].usec = usec;
+}
+
 #ifdef _MAGIC_NUM_ERR_HANDLING_
 #define _INVALID_FRM_CNT_ 0xFFFF
 #define _MAX_FRM_CNT_ 0xFF
@@ -13096,6 +13112,7 @@ irqreturn_t ISP_Irq_CAMSV_0(signed int  Irq, void *DeviceId)
 		}
 #endif
 
+		ISP_UpdateStartTime(module, (unsigned int)sec, usec);
 		if (IspInfo.DebugMask & ISP_DBG_INT) {
 			static unsigned int m_sec = 0, m_usec;
 #if 0
@@ -13111,8 +13128,6 @@ irqreturn_t ISP_Irq_CAMSV_0(signed int  Irq, void *DeviceId)
 			if (g1stSof[module]) {
 				m_sec = sec;
 				m_usec = usec;
-				gSTime[module].sec = sec;
-				gSTime[module].usec = usec;
 			}
 
 			IRQ_LOG_KEEPER(module, m_CurrentPPB, _LOG_INF,
@@ -13320,6 +13335,7 @@ irqreturn_t ISP_Irq_CAMSV_1(signed int  Irq, void *DeviceId)
 		}
 #endif
 
+		ISP_UpdateStartTime(module, (unsigned int)sec, usec);
 		if (IspInfo.DebugMask & ISP_DBG_INT) {
 			static unsigned int m_sec = 0, m_usec;
 #if 0
@@ -13335,8 +13351,6 @@ irqreturn_t ISP_Irq_CAMSV_1(signed int  Irq, void *DeviceId)
 			if (g1stSof[module]) {
 				m_sec = sec;
 				m_usec = usec;
-				gSTime[module].sec = sec;
-				gSTime[module].usec = usec;
 			}
 
 			IRQ_LOG_KEEPER(module, m_CurrentPPB, _LOG_INF,
@@ -13544,6 +13558,7 @@ irqreturn_t ISP_Irq_CAMSV_2(signed int  Irq, void *DeviceId)
 #endif
 
 
+		ISP_UpdateStartTime(module, (unsigned int)sec, usec);
 		if (IspInfo.DebugMask & ISP_DBG_INT) {
 			static unsigned int m_sec = 0, m_usec;
 #if 0
@@ -13559,8 +13574,6 @@ irqreturn_t ISP_Irq_CAMSV_2(signed int  Irq, void *DeviceId)
 			if (g1stSof[module]) {
 				m_sec = sec;
 				m_usec = usec;
-				gSTime[module].sec = sec;
-				gSTime[module].usec = usec;
 			}
 
 			IRQ_LOG_KEEPER(module, m_CurrentPPB, _LOG_INF,
@@ -13766,6 +13779,7 @@ irqreturn_t ISP_Irq_CAMSV_3(signed int  Irq, void *DeviceId)
 		}
 #endif
 
+		ISP_UpdateStartTime(module, (unsigned int)sec, usec);
 		if (IspInfo.DebugMask & ISP_DBG_INT) {
 			static unsigned int m_sec = 0, m_usec;
 #if 0
@@ -13781,8 +13795,6 @@ irqreturn_t ISP_Irq_CAMSV_3(signed int  Irq, void *DeviceId)
 			if (g1stSof[module]) {
 				m_sec = sec;
 				m_usec = usec;
-				gSTime[module].sec = sec;
-				gSTime[module].usec = usec;
 			}
 
 			IRQ_LOG_KEEPER(module, m_CurrentPPB, _LOG_INF,
@@ -13988,6 +14000,7 @@ irqreturn_t ISP_Irq_CAMSV_4(signed int  Irq, void *DeviceId)
 		}
 #endif
 
+		ISP_UpdateStartTime(module, (unsigned int)sec, usec);
 		if (IspInfo.DebugMask & ISP_DBG_INT) {
 			static unsigned int m_sec = 0, m_usec;
 #if 0
@@ -14003,8 +14016,6 @@ irqreturn_t ISP_Irq_CAMSV_4(signed int  Irq, void *DeviceId)
 			if (g1stSof[module]) {
 				m_sec = sec;
 				m_usec = usec;
-				gSTime[module].sec = sec;
-				gSTime[module].usec = usec;
 			}
 
 			IRQ_LOG_KEEPER(module, m_CurrentPPB, _LOG_INF,
@@ -14211,6 +14222,7 @@ irqreturn_t ISP_Irq_CAMSV_5(signed int  Irq, void *DeviceId)
 		}
 #endif
 
+		ISP_UpdateStartTime(module, (unsigned int)sec, usec);
 		if (IspInfo.DebugMask & ISP_DBG_INT) {
 			static unsigned int m_sec = 0, m_usec;
 #if 0
@@ -14226,8 +14238,6 @@ irqreturn_t ISP_Irq_CAMSV_5(signed int  Irq, void *DeviceId)
 			if (g1stSof[module]) {
 				m_sec = sec;
 				m_usec = usec;
-				gSTime[module].sec = sec;
-				gSTime[module].usec = usec;
 			}
 
 			IRQ_LOG_KEEPER(module, m_CurrentPPB, _LOG_INF,
@@ -14572,6 +14582,7 @@ irqreturn_t ISP_Irq_CAM_A(signed int Irq, void *DeviceId)
 			IspInfo.IrqCntInfo.m_warn_int_cnt[module][i] = 0;
 		}
 
+		ISP_UpdateStartTime(module, (unsigned int)sec, usec);
 		if (IspInfo.DebugMask & ISP_DBG_INT) {
 			static unsigned int m_sec = 0, m_usec;
 			unsigned int magic_num;
@@ -14586,8 +14597,6 @@ irqreturn_t ISP_Irq_CAM_A(signed int Irq, void *DeviceId)
 			if (g1stSof[module]) {
 				m_sec = sec;
 				m_usec = usec;
-				gSTime[module].sec = sec;
-				gSTime[module].usec = usec;
 			}
 
 			#if (TIMESTAMP_QUEUE_EN == 1)
@@ -15200,6 +15209,7 @@ irqreturn_t ISP_Irq_CAM_B(signed int  Irq, void *DeviceId)
 			IspInfo.IrqCntInfo.m_warn_int_cnt[module][i] = 0;
 		}
 
+		ISP_UpdateStartTime(module, (unsigned int)sec, usec);
 		if (IspInfo.DebugMask & ISP_DBG_INT) {
 			static unsigned int m_sec = 0, m_usec;
 			unsigned int magic_num;
@@ -15214,8 +15224,6 @@ irqreturn_t ISP_Irq_CAM_B(signed int  Irq, void *DeviceId)
 			if (g1stSof[module]) {
 				m_sec = sec;
 				m_usec = usec;
-				gSTime[module].sec = sec;
-				gSTime[module].usec = usec;
 			}
 			#if (TIMESTAMP_QUEUE_EN == 1)
 			{
