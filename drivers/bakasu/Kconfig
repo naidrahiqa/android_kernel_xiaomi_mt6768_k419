@@ -77,14 +77,6 @@ config KSU_MULTI_MANAGER_SUPPORT
 	help
 		Enable multi KernelSU manager support
 
-config KSU_HOSTSREDIRECT
-	bool "Enable /system/etc/hosts redirection to /data/adb/hosts"
-	depends on KSU && !KSU_DISABLE_MANAGER
-	default y
-	help
-	  Redirect /system/etc/hosts to /data/adb/hosts for bindhosts mode 3.
-	  Requires KSU daemon to be running and kernel umount enabled.
-
 choice
 	prompt "KernelSU Hooking Method"
 	depends on KSU
