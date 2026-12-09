@@ -3808,15 +3808,24 @@ static int do_o_path(struct nameidata *nd, unsigned flags, struct file *file)
 {
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 	int old_dfd = nd->dfd;
-	struct filename *fake_filename = NULL;
 #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 	struct path path;
 	int error = path_lookupat(nd, flags, &path);
 	if (!error) {
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+		/*
+		 * Follow the redirect only for processes the rule targets.
+		 * O_PATH is how path resolvers such as bionic realpath()
+		 * canonicalize, so an unconditional redirect makes them
+		 * report the destination inode.  A root tool that resolves
+		 * the target path before replacing a redirect would then
+		 * add the rule for the destination and hit the reverse
+		 * entry guard in susfs_add_open_redirect().
+		 */
 		if (old_dfd != -1 &&
-			SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(path.dentry->d_inode))
-		{
+			SUSFS_IS_INODE_OPEN_REDIRECT(path.dentry->d_inode)) {
+			struct filename *fake_filename;
+
 			fake_filename = susfs_open_redirect_spoof_do_sys_openat(path.dentry->d_inode);
 			if (fake_filename && !IS_ERR(fake_filename)) {
 				struct path fake_path;
