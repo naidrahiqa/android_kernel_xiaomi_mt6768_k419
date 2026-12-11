@@ -3457,8 +3457,12 @@ skip_orig_flow:
 	}
 
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-	/* Resolve the inode before any filesystem open can change it. */
-	if (static_branch_unlikely(&susfs_open_redirect_enabled))
+	/*
+	 * Resolve redirects before open callbacks. FUSE targets are rejected
+	 * by SUSFS and need atomic_open to register newly created media files.
+	 */
+	if (static_branch_unlikely(&susfs_open_redirect_enabled) &&
+	    dir_inode->i_sb->s_magic != FUSE_SUPER_MAGIC)
 		goto no_open;
 #endif
 	if (dir_inode->i_op->atomic_open) {
