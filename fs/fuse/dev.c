@@ -393,11 +393,38 @@ static void request_wait_answer(struct fuse_req *req)
 	}
 
 	if (!test_bit(FR_FORCE, &req->flags)) {
-		/* Only fatal signals may interrupt this */
-		err = wait_event_killable(req->waitq,
-					test_bit(FR_FINISHED, &req->flags));
-		if (!err)
-			return;
+		/*
+		 * Only fatal signals may interrupt this wait, but the freezer
+		 * must be let through: it wakes us with a non-fatal fake
+		 * signal, so a wait whose condition is only FR_FINISHED
+		 * re-sleeps forever when the FUSE daemon froze between
+		 * reading the request (FR_SENT) and writing its reply.  The
+		 * requester then sits in TASK_KILLABLE, the freezer counts it
+		 * as refusing, and suspend aborts with "Freezing of tasks
+		 * failed" (docs/issues/0004).
+		 *
+		 * Keep the killable wait rather than an interruptible one: a
+		 * pending non-fatal signal must still sleep here, otherwise
+		 * every wakeup returns -ERESTARTSYS immediately and this loop
+		 * spins in the kernel.  Add freezing() to the condition so
+		 * the freezer breaks out and is refrigerated instead of
+		 * being treated as a fatal signal.  The request stays
+		 * pending and completes normally after thaw.
+		 */
+		while (!test_bit(FR_FINISHED, &req->flags)) {
+			err = wait_event_killable(req->waitq,
+					test_bit(FR_FINISHED, &req->flags) ||
+					freezing(current));
+			if (test_bit(FR_FINISHED, &req->flags))
+				return;
+			if (!err) {
+				/* Only the freezer ends this wait benignly. */
+				try_to_freeze();
+				continue;
+			}
+			/* Fatal signal: fall through to the bail-out below. */
+			break;
+		}
 
 		spin_lock(&fiq->lock);
 		/* Request is not yet in userspace, bail out */
