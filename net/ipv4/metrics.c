@@ -62,6 +62,14 @@ static int ip_metrics_convert(struct net *net, struct nlattr *fc_mx,
 	if (ecn_ca)
 		metrics[RTAX_FEATURES - 1] |= DST_FEATURE_ECN_CA;
 
+	/*
+	 * A locked cwnd metric with a zero value divides by zero when the
+	 * congestion control module scales it, so reject it at parse time.
+	 */
+	if ((metrics[RTAX_LOCK - 1] & (1 << RTAX_CWND)) &&
+	    !metrics[RTAX_CWND - 1])
+		return -EINVAL;
+
 	return 0;
 }
 
