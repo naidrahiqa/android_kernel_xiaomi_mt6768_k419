@@ -1,12 +1,12 @@
 ---
 id: "0072"
 title: "Analyzer sweep stage-1 triage: 2 real findings (ktd3136 dead deref, f2fs uninit return)"
-status: diagnosed
+status: fixed
 severity: medium
 area: drivers
 opened: 2026-12-14
 updated: 2026-12-14
-fix_commit: ""
+fix_commit: "4faee3e1013d b4581a71d76b"
 verified_on: ""
 tags: [audit, analyzer, backlight, f2fs, uninitialized]
 related: ["0058"]
@@ -87,6 +87,13 @@ code already returns after a completed loop.
 
 ## Verification
 
-Pending object builds with Greenforce clang; no hardware flash yet, so
-this issue stays at most `fixed`, never `verified`, until a boot test
-exercises backlight init and f2fs mount/precache on device.
+- `4faee3e1013d` drivers: drop dead chip dereference in ktd_parse_dt —
+  Greenforce object build `ktd3136_bl.o` passes; analyzer re-run on the
+  file no longer reports the uninitialized-argument warning (only the
+  usual header DeadStores remain).
+- `b4581a71d76b` fs: initialize err in f2fs_precache_extents —
+  Greenforce object build `fs/f2fs/file.o` passes; analyzer re-run no
+  longer reports `core.uninitialized.UndefReturn` for the file.
+- No full build and no hardware flash in this session, so status is
+  `fixed`, not `verified`. A boot test still needs to exercise
+  backlight probe and f2fs mount/precache on device.
