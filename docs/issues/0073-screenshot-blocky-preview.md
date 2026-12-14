@@ -90,6 +90,17 @@ and analyzed with REA/Ghidra:
   in `videox/` — the virtual-display copy therefore most likely
   runs through the MDP ioctl engine, not dispsys WDMA.
 
+- Seed plan invalidated (14 Dec 2026): the two REA xref
+  "callers" of `calculateMdpDstRoi` (`0x1497b0`, `0x14e830` in REA
+  VA space) map to ELF VAs `0x497b0` / `0x4e830`, inside
+  `.eh_frame_hdr` / `.eh_frame` — unwind metadata, not code and
+  not a dispatch table. There is no direct `bl` to the function
+  in the disassembly either; it is reached indirectly. Seeding
+  functions at those addresses would target eh_frame data.
+  Next REA target instead: `DispDevice::updateOverlayInputs`
+  @ `0x1d0720`, which should fill the MDP job/session struct
+  (ROI/stride fields) that `DISP_IOCTL_FRAME_CONFIG` consumes.
+
 ## Next experiment (offline, no device risk)
 
 - Locate the virtual-display copy implementation: strings/symbols
