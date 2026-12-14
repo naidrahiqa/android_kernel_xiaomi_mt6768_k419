@@ -3322,7 +3322,7 @@ int f2fs_precache_extents(struct inode *inode)
 	struct f2fs_map_blocks map;
 	pgoff_t m_next_extent;
 	loff_t end;
-	int err;
+	int err = 0;
 
 	if (is_inode_flag_set(inode, FI_NO_EXTENT))
 		return -EOPNOTSUPP;
