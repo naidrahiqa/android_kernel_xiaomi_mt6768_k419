@@ -61,7 +61,21 @@ helpers absent in 4.19).
 - Commit `b571bd111b8d` ("net: backport BBRv3 congestion
   control to 4.19") with the five API adaptations listed in
   its body.
-- Not tested on hardware yet: the hotspot iperf A/B (cubic
-  vs BBRv1 vs BBRv3) is still pending, so status is `fixed`,
-  not `verified`. Flash only together with that A/B plan;
-  rollback is a one-file revert of `b571bd111b8d`.
+- Hardware A/B on local LAN (iperf3 host 192.168.102.77,
+  15 s runs, device kernel #38 vs clean-build #42):
+  - BBRv1 (#38): upload 5.45-5.87 Mbps, download 62.6 Mbps
+  - Cubic (#38, live-switched): upload 36.6 Mbps,
+    download 67.2 Mbps
+  - BBRv3 (#42): upload 3.84 then 5.24 Mbps, download
+    29.4 (first run, WiFi noise) then 67.1 Mbps
+  Verdict: BBRv3 is at parity with BBRv1 on a clean LAN;
+  the BBR-family upload collapse vs cubic reproduces in
+  both versions and is not a v3 regression. The internet
+  path where BBRv3 should win could not be tested: public
+  iperf servers were unreachable from this network and
+  host netem needs privileges not available here.
+- Status remains `fixed`, not `verified`: no benefit over
+  v1 was measured in the available tests. Keeping vs
+  reverting `b571bd111b8d`, and whether the default CC
+  should stay BBR at all given the local upload numbers,
+  is an owner decision pending an internet-path test.
