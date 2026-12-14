@@ -59,6 +59,27 @@ Measured on device (kernel #38, 14 Dec 2026), screencap PNG
 3. Partial-update readback and capture-during-animation do not
    explain a stable lattice on a static lockscreen.
 
+## REA progress on hwcomposer.mt6768.so (14 Dec 2026)
+
+Pulled `/vendor/lib64/hw/hwcomposer.mt6768.so` (sha256
+`e0065ebb28350bb223d4b6ffe2802f9881d636298ba0638e4a8e78676c8154ac`)
+and analyzed with REA/Ghidra:
+
+- `calculateMdpDstRoi` @ `0x16f6c8` — ROI rect math only (dst
+  x/y/w/h at layer+0xbd0), no copy. Its two call sites
+  (`0x1497b0`, `0x14e830`) fall in code Ghidra did not create
+  functions for (`not_in_procedure`), likely runtime-dispatched
+  composition code.
+- `dump_buf` (xref of the `src_buf_width … downsample` log string)
+  — debug-only dump-to-file helper with its own downsample
+  handling; not the production copy.
+- `AsyncBlitDevice::prepareOverlayInput` @ `0x1aca58` — ion import
+  bookkeeping into `MdpJobInfo` only, no stride/ROI math.
+- Kernel-side candidates identified but not yet indicted:
+  `DISP_MODULE_WDMA_VIRTUAL0/1` (`ddp_wdma_ex.c`, `DST_W_IN_BYTE`
+  pitch programming), `ddp_rsz.c` resizer `rsz_dst_roi`, and the
+  MDP ioctl path (`mdp_ioctl_ex.c`) that userspace HWC drives.
+
 ## Next experiment (offline, no device risk)
 
 - Locate the virtual-display copy implementation: strings/symbols
