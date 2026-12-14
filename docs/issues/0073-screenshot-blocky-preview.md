@@ -114,6 +114,33 @@ and analyzed with REA/Ghidra:
   hardware scaler/writeback configuration consumed from the
   packed session struct in `primary_display`.
 
+### Kernel audit (14 Dec 2026, source reading)
+
+- `DISP_IOCTL_FRAME_CONFIG` → `_frame_config()` →
+  `DISP_SESSION_MEMORY` → `ovl2mem_frame_cfg()` in
+  `mtk_ovl.c`. Input conversion `_convert_disp_input_to_ovl`
+  (memory-session copy) is functionally identical to the
+  primary-display converter in `primary_display.c` (same
+  `src_pitch * Bpp` pitch math, rects copied verbatim; only the
+  dst_w/h clamp differs: `min(src,tgt)` vs raw `tgt`).
+- Output side (`ovl2mem_frame_cfg_output`): `dstPitch =
+  output_cfg.pitch * Bpp`, clip = full output rect, format via
+  `disp_fmt_to_unified_fmt` — units consistent with the
+  byte-pitch register `DISP_REG_WDMA_DST_W_IN_BYTE` programmed
+  in `ddp_wdma_ex.c:wdma_config`.
+- RSZ: `rsz_dst_roi` is only ever written by the primary path
+  (`primary_display.c:6349`); the memory session never sets
+  `rsz_enable`/src/dst ROI, so with in==out dimensions the
+  resizer runs bypassed (H/V enable bits clear). `WDMA_VIRTUAL`
+  modules are registered in dispsys tables with no call sites in
+  `videox/`; the copy runs OVL→(RSZ bypass)→WDMA0.
+- No code read in the kernel path iterates in 2x2 blocks or
+  computes a downsample/pitch that would drop block origins.
+  Remaining suspects: mediator-side `MdpJobInfo` fill
+  (userspace, runtime-dispatched, unanalyzed by Ghidra) and
+  MDP hardware tile/writeback behaviour for the dst format
+  selected by HWC. No kernel patch is justified yet.
+
 ## Next experiment (offline, no device risk)
 
 - Locate the virtual-display copy implementation: strings/symbols
