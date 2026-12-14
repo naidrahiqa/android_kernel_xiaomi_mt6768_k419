@@ -1,12 +1,12 @@
 ---
 id: "0074"
 title: "Backport BBRv3 congestion control from modern kernel (google/bbr) to 4.19"
-status: open
+status: fixed
 severity: low
 area: kernel
 opened: 2026-12-14
 updated: 2026-12-14
-fix_commit: ""
+fix_commit: "b571bd111b8d"
 verified_on: ""
 tags: [backport, net, tcp, bbr, performance]
 related: ["0073"]
@@ -49,4 +49,19 @@ helpers absent in 4.19).
 
 ## Verification
 
-Pending.
+- Object build: `net/ipv4/tcp_bbr.o` Greenforce clang, EXIT=0,
+  zero errors, zero tcp_bbr warnings.
+- Full build (build-local-test gate): `MAKE_EXIT=0`, zero
+  `error:` lines, 63 warnings (baseline range),
+  `Image.gz-dtb` 12,343,732 bytes sha256
+  `27f768769628639a81f540e2a6b13365eccdbcc0407c6019d3992355b484557f`.
+  Config fingerprint after regen: `CLANG_VERSION=240000`,
+  `LTO_NONE=y`, `TCP_CONG_BBR=y`, `KSU=y`, `NOMOUNT=y`,
+  `COMPAT=y`.
+- Commit `b571bd111b8d` ("net: backport BBRv3 congestion
+  control to 4.19") with the five API adaptations listed in
+  its body.
+- Not tested on hardware yet: the hotspot iperf A/B (cubic
+  vs BBRv1 vs BBRv3) is still pending, so status is `fixed`,
+  not `verified`. Flash only together with that A/B plan;
+  rollback is a one-file revert of `b571bd111b8d`.
