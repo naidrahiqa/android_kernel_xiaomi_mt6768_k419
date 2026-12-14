@@ -79,6 +79,16 @@ and analyzed with REA/Ghidra:
   `DISP_MODULE_WDMA_VIRTUAL0/1` (`ddp_wdma_ex.c`, `DST_W_IN_BYTE`
   pitch programming), `ddp_rsz.c` resizer `rsz_dst_roi`, and the
   MDP ioctl path (`mdp_ioctl_ex.c`) that userspace HWC drives.
+- `DispDevice::prepareOverlayInput` @ `0x1d0220` and
+  `DispDevice::frameConfig` @ `0x1ceac8` are thin ioctl wrappers
+  (`DISP_IOCTL_PREPARE_INPUT_BUFFER` 0x40244fcc,
+  `DISP_IOCTL_FRAME_CONFIG` 0x40584fdd) over per-session structs
+  (`this + session*0x7d8 + 0x18/0x1c`); the layer/ROI/pitch
+  values are filled by mediator/compose code before the ioctl,
+  and executed kernel-side from that struct. `WDMA_VIRTUAL`
+  modules are registered in dispsys tables but have no call sites
+  in `videox/` — the virtual-display copy therefore most likely
+  runs through the MDP ioctl engine, not dispsys WDMA.
 
 ## Next experiment (offline, no device risk)
 
