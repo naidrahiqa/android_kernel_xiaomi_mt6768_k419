@@ -100,6 +100,19 @@ and analyzed with REA/Ghidra:
   Next REA target instead: `DispDevice::updateOverlayInputs`
   @ `0x1d0720`, which should fill the MDP job/session struct
   (ROI/stride fields) that `DISP_IOCTL_FRAME_CONFIG` consumes.
+- `DispDevice::updateOverlayInputs` @ `0x1d0720` (REA, 14 Dec
+  2026): copies `OverlayPortParam` fields verbatim into per-layer
+  session structs (0x88 stride): src rect, dst rect (as
+  x/y/w/h shorts), format via `mapDispInFormat`, color range,
+  alpha/blend. No stride, pitch, downsample or ROI computation
+  of its own — those values arrive from the mediator/compose
+  side that fills `OverlayPortParam`, or are derived kernel-side
+  from format+width. The TL-missing lattice is not explained by
+  any code read so far in either userspace or kernel display
+  paths; remaining suspects are the mediator-side `MdpJobInfo`
+  fill (runtime-dispatched, unanalyzed region) and the MDP
+  hardware scaler/writeback configuration consumed from the
+  packed session struct in `primary_display`.
 
 ## Next experiment (offline, no device risk)
 
