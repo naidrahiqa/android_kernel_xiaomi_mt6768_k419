@@ -145,10 +145,10 @@ static int ktd_find_bit(int x)
 	return i+1;
 }
 
-static void ktd_parse_dt(struct device *dev, struct ktd3137_chip *chip)
+static void ktd_parse_dt(struct device *dev)
 {
 	struct device_node *np = dev->of_node;
-	struct ktd3137_bl_pdata *pdata = chip->pdata;
+	struct ktd3137_bl_pdata *pdata;
 	int rc = 0;
 	u32 bl_channel, temp;
 
@@ -1053,7 +1053,7 @@ static int ktd3137_probe(struct i2c_client *client,
 	client->addr = 0x36;
 	LOG_DBG("probe start!\n");
 	if (!pdata) {
-		ktd_parse_dt(&client->dev, chip);
+		ktd_parse_dt(&client->dev);
 		pdata = dev_get_platdata(&client->dev);
 	}
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
