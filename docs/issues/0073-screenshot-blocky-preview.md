@@ -22,37 +22,52 @@ mengecilkan gambar sebelum mengirim.
 
 ## Evidence
 
-- Belum ada capture pembanding. Reproduksi yang direncanakan:
-  `adb exec-out screencap -p` (PNG lossless langsung dari
-  SurfaceFlinger, tanpa kompresi app) pada layar yang sama dengan
-  SS bermasalah, lalu bandingkan piksel-per-piksel dengan file SS
-  yang diterima app.
-- Device sempat lepas dari USB saat percobaan pertama, jadi capture
-  belum berhasil dilakukan.
+Measured on device (kernel #38, 14 Dec 2026), screencap PNG
+1080x2400 pulled via adb:
 
-## Hypotheses (none proven)
+- Pixels at (even column, even row) intersections are pure black
+  `(0,0,0)` across the whole frame: pure-black fraction is 0.37-0.39
+  on even columns/rows and 0.000 on odd ones. In a flat white
+  notification card, each 2x2 block reads `[~0, 249; 248, 249]` —
+  only the top-left pixel of every 2x2 block is missing.
+- Horizontal/vertical neighbour-difference oscillates with period 2
+  (offset 1: ~41-52, offset 2: ~6), confirming a 2-pixel
+  lattice in both axes, not JPEG macroblocking and not app-side
+  downscale (the adb PNG is produced before any app compression).
+- `screenrecord` frames show the identical lattice, so the defect
+  is in the shared virtual-display capture path, not in the
+  `screencap` binary.
+- `ro.surface_flinger.force_hwc_copy_for_virtual_displays=true` on
+  this ROM. Toggling it to `false` via resetprop + reboot made
+  SurfaceFlinger fail to reach boot (device absent from adb for
+  150 s, recovered on the next reboot when the in-memory prop
+  reverted to `true`): the HWC-copy path cannot be switched off
+  for an A/B comparison on this ROM.
 
-1. **Kompresi app chat.** App pengirim mengecilkan screenshot dan
-   mengompresi JPEG; macroblock terlihat saat gambar diperbesar di
-   sisi penerima. Bukan bug kernel — screencap adb akan bersih.
-2. **Readback display saat partial update.** `DISP_OPT_PARTIAL_UPDATE=1`
-   (`disp_helper.c:394`); ROI yang berubah ditransmisikan ke panel
-   per-rect. Screenshot yang diambil saat rect setengah ter-update
-   bisa menangkap campuran dua frame berbentuk kotak.
-3. **Capture saat animasi.** SS tombol-power+volume saat animasi
-   berjalan menangkap frame komposit di tengah transisi; terlihat
-   sebagai jitter/blocky terutama saat di-zoom.
-4. **Render resolusi rendah di-upscale.** App yang di-render di
-   resolusi lebih kecil dari panel lalu di-scale SurfaceFlinger;
-   hasil screenshot ikut low-res lalu tampak blocky saat diperbesar.
+## Hypotheses
 
-## Next experiment
+1. **HWC copy for virtual displays drops the top-left pixel of each
+   2x2 block** (leading hypothesis). Both capture paths that go
+   through virtual displays (`screencap`, `screenrecord`) show the
+   identical lattice; the copy is forced on
+   (`force_hwc_copy_for_virtual_displays=true`) and cannot be
+   disabled off on this ROM, which is consistent with the defect
+   living inside that copy — either the vendor HWC userspace copy
+   or the kernel MDP/display copy it drives.
+2. **Kompresi app chat** — ruled out as the primary cause: the
+   lattice exists in the lossless adb PNG before any app touches it.
+3. Partial-update readback and capture-during-animation do not
+   explain a stable lattice on a static lockscreen.
 
-1. Colokkan device, buka layar/aplikasi yang SS-nya blocky.
-2. `adb exec-out screencap -p > /tmp/opencode/screencap-test.png`
-   dan baca gambarnya; bandingkan dengan file SS yang dikirim ke app.
-3. Screencap bersih → tutup sebagai kompresi app (wontfix dengan
-   bukti). Screencap ikut blocky → lanjut ke hipotesis 2/3:
-   capture berurutan saat animasi vs diam, dan cek flag partial
-   update di `disp_helper.c` serta dmesg display (`_primary_path_unlock`,
-   RDMA) pada sesi yang sama.
+## Next experiment (offline, no device risk)
+
+- Locate the virtual-display copy implementation: strings/symbols
+  of the vendor composer library on device, and the kernel-side
+  MDP/display copy used by HWC (`drivers/misc/mediatek/mdp*`,
+  `videox` display copy paths). Look for a copy loop configured
+  in 2x2 blocks or a stride/width unit mismatch (pixels vs bytes,
+  RGBA_8888 vs 16-bit formats) that would skip block origins.
+- Do not toggle `force_hwc_copy_for_virtual_displays` on a live
+  device again: with it `false` the device did not reach adb
+  within 150 s (recovered only after the in-memory prop reverted
+  on the following reboot).
