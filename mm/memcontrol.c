@@ -1185,11 +1185,45 @@ void mem_cgroup_update_lru_size(struct lruvec *lruvec, enum lru_list lru,
 		*lru_size += nr_pages;
 
 	size = *lru_size;
-	if (WARN_ONCE(size < 0,
-		"%s(%p, %d, %d): lru_size %ld\n",
-		__func__, lruvec, lru, nr_pages, size)) {
-		VM_BUG_ON(1);
-		*lru_size = 0;
+	if (unlikely(size < 0)) {
+		/*
+		 * Counter drifted below zero while the list is
+		 * non-empty (issue 0067): a class of pages is being
+		 * added to this list without the matching memcg
+		 * increment (the global node counters stay correct).
+		 * Resync from the list itself instead of clamping to
+		 * zero, which would keep the counter wrong and
+		 * re-trigger on every following removal. The caller
+		 * holds lru_lock (see function doc above), so the
+		 * walk is safe; bound it to once per second and to a
+		 * hard node cap. The counter slot is per-zone while
+		 * the list is shared across zones, so only pages
+		 * whose zone matches zid are counted.
+		 */
+		static unsigned long last_resync;
+
+		WARN_ON_ONCE(1);
+		if (time_after(jiffies, last_resync + HZ)) {
+			struct list_head *pos;
+			unsigned long cnt = 0;
+			unsigned long total = 0;
+
+			last_resync = jiffies;
+			list_for_each(pos, &lruvec->lists[lru]) {
+				struct page *pg = list_entry(pos, struct page, lru);
+
+				if (page_zonenum(pg) == zid)
+					cnt++;
+				if (++total >= 300000)
+					break;
+			}
+			pr_warn_ratelimited("memcg lru_size resync: lru=%d zid=%d counter=%ld list=%lu memcg_id=%d\n",
+					    lru, zid, size, cnt,
+					    mz->memcg ? mz->memcg->id.id : -1);
+			*lru_size = cnt;
+		} else {
+			*lru_size = 0;
+		}
 	}
 
 	if (nr_pages > 0)
