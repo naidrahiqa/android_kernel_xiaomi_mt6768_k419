@@ -5,11 +5,13 @@
 
 #include <linux/mutex.h>
 #include <linux/io.h>
+#include <asm/processor.h>
 #include "scp_ipi.h"
 #include "scp_helper.h"
 #include "scp_excep.h"
 
 #define PRINT_THRESHOLD 10000
+#define SCP_IPI_ACK_TIMEOUT 100000
 enum ipi_id scp_ipi_id_record;
 enum ipi_id scp_ipi_mutex_owner[SCP_CORE_TOTAL];
 enum ipi_id scp_ipi_owner[SCP_CORE_TOTAL];
@@ -285,9 +287,23 @@ enum scp_ipi_status scp_ipi_send(enum ipi_id id, void *buf,
 	/* toggle the related bit to trigger an interrupt to scp */
 	writel((1<<scp_id), SCP_GIPC_IN_REG);
 
-	if (wait)
-		while ((readl(SCP_GIPC_IN_REG) & (1<<scp_id)) > 0)
-			;
+	if (wait) {
+		unsigned int timeout = SCP_IPI_ACK_TIMEOUT;
+
+		while ((readl(SCP_GIPC_IN_REG) & (1 << scp_id)) > 0) {
+			if (!timeout--) {
+				pr_err("[SCP] %s:%s %d ack timeout\n",
+					__func__, core_ids[scp_id], id);
+				scp_ipi_desc[id].error_count++;
+				if (scp_awake_unlock(scp_id) == -1)
+					pr_debug("[SCP] %s: awake unlock fail\n",
+						__func__);
+				mutex_unlock(&scp_ipi_mutex[scp_id]);
+				return SCP_IPI_ERROR;
+			}
+			cpu_relax();
+		}
+	}
 	if (scp_awake_unlock(scp_id) == -1)
 		pr_debug("[SCP] %s: awake unlock fail\n", __func__);
 
