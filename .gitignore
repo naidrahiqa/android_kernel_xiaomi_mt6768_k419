@@ -140,7 +140,7 @@ ROADMAP.md
 docs/
 out/
 ak3/
-greenforce-clang/
+greenforce-clang
 drain-dump/
 log-dump/
 dist/
