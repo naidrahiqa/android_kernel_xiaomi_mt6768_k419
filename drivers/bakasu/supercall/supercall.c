@@ -124,7 +124,16 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user 
 
     // Check if this is a request to install KSU fd
     if (magic2 == KSU_INSTALL_MAGIC2) {
-        int fd = ksu_install_fd();
+        int fd;
+
+        /* Magic numbers are public; do not hand out an fd to arbitrary apps. */
+        if (!manager_or_root()) {
+            pr_warn("sys_reboot: install ksu fd denied for uid %d\n",
+                    ksu_get_uid_t(current_uid()));
+            return -EPERM;
+        }
+
+        fd = ksu_install_fd();
         pr_info("[%d] install ksu fd: %d\n", current->pid, fd);
 
         if (copy_to_user((int __user *)*arg, &fd, sizeof(fd))) {
