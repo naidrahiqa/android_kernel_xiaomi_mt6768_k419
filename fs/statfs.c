@@ -134,14 +134,16 @@ int vfs_statfs(const struct path *path, struct kstatfs *buf)
 	if (likely(susfs_is_current_proc_umounted())) {
 		struct vfsmount *no_sus_vfsmnt = NULL;
 		no_sus_vfsmnt = susfs_get_non_sus_vfsmnt_from_vfsmnt(path->mnt);
-		if (path->mnt == no_sus_vfsmnt) {
-			dput(no_sus_vfsmnt->mnt_root);
-			mntput(no_sus_vfsmnt);
+		if (!no_sus_vfsmnt || path->mnt == no_sus_vfsmnt) {
+			if (no_sus_vfsmnt) {
+				dput(no_sus_vfsmnt->mnt_root);
+				mntput(no_sus_vfsmnt);
+			}
 			error = statfs_by_dentry(path->dentry, buf);
 			if (!error)
 				buf->f_flags = calculate_f_flags(path->mnt);
 			return error;
-	}
+		}
 		error = statfs_by_dentry(no_sus_vfsmnt->mnt_root, buf);
 		if (!error)
 			buf->f_flags = calculate_f_flags(no_sus_vfsmnt);
