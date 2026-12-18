@@ -1179,8 +1179,6 @@ static struct tcp_congestion_ops tcp_bbr_cong_ops __read_mostly = {
 
 static int __init bbr_register(void)
 {
-	int ret;
-
 	BUILD_BUG_ON(sizeof(struct bbr) > ICSK_CA_PRIV_SIZE);
 
 	return tcp_register_congestion_control(&tcp_bbr_cong_ops);
