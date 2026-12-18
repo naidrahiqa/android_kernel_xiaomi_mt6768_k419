@@ -22,6 +22,8 @@
 #define AW87559_REG_PAGC1PR		0x0A
 
 #define AW87559_CHIPID			0x5A
+/* BATSAFE bit 2: battery safeguard (SFGD) enable. */
+#define AW87559_BATSAFE_EN_SFGD		(1 << 2)
 
 /********************************************
  * Register Access
