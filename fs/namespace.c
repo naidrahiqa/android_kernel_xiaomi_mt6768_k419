@@ -3900,7 +3900,7 @@ struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt) {
 	if (!mnt->mnt.mnt_root || IS_ERR(mnt->mnt.mnt_root)) {
 		mntput(&mnt->mnt);
 		unlock_mount_hash();
-		return vfsmnt;
+		return NULL;
 	}
 	dget(mnt->mnt.mnt_root);
 	unlock_mount_hash();
