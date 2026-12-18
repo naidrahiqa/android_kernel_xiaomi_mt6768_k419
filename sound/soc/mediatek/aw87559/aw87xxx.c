@@ -82,6 +82,7 @@ static DEFINE_MUTEX(g_aw87xxx_mutex_lock);
 static unsigned int g_aw87xxx_dev_cnt;
 /*K19A code for WXYFB-1013 by xuqingli at 2021.4.25 start*/
 static unsigned int g_reg_update_cnt = 0;
+static DEFINE_MUTEX(aw87xxx_hw_pwr_lock);
 /*K19A code for WXYFB-1013 by xuqingli at 2021.4.25 end*/
 
 /**********************************************************
@@ -141,19 +142,27 @@ static void aw87xxx_hw_on(struct aw87xxx *aw87xxx)
 	aw_dev_info(aw87xxx->dev, "%s enter\n", __func__);
 
 /*K19A code for WXYFB-1013 by xuqingli at 2021.4.25 start*/
-	g_reg_update_cnt++;
-
-	if(g_reg_update_cnt == 1) {
-		if (gpio_is_valid(aw87xxx->reset_gpio)) {
-		gpio_set_value_cansleep(aw87xxx->reset_gpio, 0);
-		mdelay(2);
-		gpio_set_value_cansleep(aw87xxx->reset_gpio, 1);
-		mdelay(2);
-		}
-		aw87xxx->hwen_flag = 1;
+	mutex_lock(&aw87xxx_hw_pwr_lock);
+	/* Both PAs can share one reset line; count powered devices, not calls. */
+	if (aw87xxx->hwen_flag) {
+		mutex_unlock(&aw87xxx_hw_pwr_lock);
+		return;
 	}
 
-	aw_dev_info(aw87xxx->dev, "%s :g_reg_update_cnt=%d\n", __func__, g_reg_update_cnt);
+	g_reg_update_cnt++;
+	if (g_reg_update_cnt == 1) {
+		if (gpio_is_valid(aw87xxx->reset_gpio)) {
+			gpio_set_value_cansleep(aw87xxx->reset_gpio, 0);
+			mdelay(2);
+			gpio_set_value_cansleep(aw87xxx->reset_gpio, 1);
+			mdelay(2);
+		}
+	}
+	aw87xxx->hwen_flag = 1;
+
+	aw_dev_info(aw87xxx->dev, "%s :g_reg_update_cnt=%d\n", __func__,
+		    g_reg_update_cnt);
+	mutex_unlock(&aw87xxx_hw_pwr_lock);
 /*K19A code for WXYFB-1013 by xuqingli at 2021.4.25 end*/
 }
 
@@ -162,21 +171,23 @@ static void aw87xxx_hw_off(struct aw87xxx *aw87xxx)
 	aw_dev_info(aw87xxx->dev, "%s enter\n", __func__);
 
 /*K19A code for WXYFB-1013 by xuqingli at 2021.4.25 start*/
-	if(g_reg_update_cnt != 0)
-	{
-		g_reg_update_cnt--;
-	}
-
-	if(g_reg_update_cnt == 0)
-	{
-		if (gpio_is_valid(aw87xxx->reset_gpio)) {
-		gpio_set_value_cansleep(aw87xxx->reset_gpio, 0);
-		mdelay(2);
-		}
+	mutex_lock(&aw87xxx_hw_pwr_lock);
+	if (aw87xxx->hwen_flag) {
 		aw87xxx->hwen_flag = 0;
+		if (g_reg_update_cnt != 0)
+			g_reg_update_cnt--;
 	}
 
-	aw_dev_info(aw87xxx->dev, "%s :g_reg_update_cnt=%d\n", __func__, g_reg_update_cnt);
+	if (g_reg_update_cnt == 0) {
+		if (gpio_is_valid(aw87xxx->reset_gpio)) {
+			gpio_set_value_cansleep(aw87xxx->reset_gpio, 0);
+			mdelay(2);
+		}
+	}
+
+	aw_dev_info(aw87xxx->dev, "%s :g_reg_update_cnt=%d\n", __func__,
+		    g_reg_update_cnt);
+	mutex_unlock(&aw87xxx_hw_pwr_lock);
 /*K19A code for WXYFB-1013 by xuqingli at 2021.4.25 ends*/
 
 }
@@ -198,6 +209,19 @@ static void aw87xxx_hw_reset(struct aw87xxx *aw87xxx)
 /*******************************************************************************
 * aw87xxx control interface
 ******************************************************************************/
+static int aw87xxx_scene_write(struct aw87xxx *aw87xxx,
+			       unsigned char reg_addr, unsigned char reg_data)
+{
+	/* AW87559 needs BATSAFE SFGD bit set on every scene update, otherwise
+	 * the PA can restart at max volume when the profile is reloaded.
+	 */
+	if (aw87xxx->chipid == AW87559_CHIPID &&
+	    reg_addr == AW87559_REG_BATSAFE)
+		reg_data |= AW87559_BATSAFE_EN_SFGD;
+
+	return aw87xxx_i2c_write(aw87xxx, reg_addr, reg_data);
+}
+
 static int aw87xxx_audio_off(struct aw87xxx *aw87xxx)
 {
 	int i;
@@ -249,8 +273,8 @@ static int aw87xxx_reg_cnt_update(struct aw87xxx *aw87xxx,
 				   "%s: reg=0x%02x, val = 0x%02x\n", __func__,
 				   load_cnt->data[i], load_cnt->data[i + 1]);
 
-			aw87xxx_i2c_write(aw87xxx, load_cnt->data[i],
-					  load_cnt->data[i + 1]);
+			aw87xxx_scene_write(aw87xxx, load_cnt->data[i],
+					    load_cnt->data[i + 1]);
 		}
 
 	} else {
