@@ -2682,6 +2682,8 @@ static int susfs_sdcard_monitor_fn(void *data)
 
 	if (!cred) {
 		SUSFS_LOGE("failed to prepare creds!\n");
+		if (static_key_enabled(&susfs_is_sdcard_android_data_not_decrypted))
+			static_branch_disable(&susfs_is_sdcard_android_data_not_decrypted);
 		return -ENOMEM;
 	}
 
@@ -2690,6 +2692,8 @@ static int susfs_sdcard_monitor_fn(void *data)
 
 	if (!susfs_is_current_ksu_domain()) {
 		SUSFS_LOGE("domain is not ksu, exiting the thread\n");
+		if (static_key_enabled(&susfs_is_sdcard_android_data_not_decrypted))
+			static_branch_disable(&susfs_is_sdcard_android_data_not_decrypted);
 		return -EINVAL;
 	}
 
@@ -2704,10 +2708,24 @@ static int susfs_sdcard_monitor_fn(void *data)
 	g = fsnotify_alloc_group(&fsnotify_ops);
 #endif
 	if (IS_ERR(g)) {
-		return PTR_ERR(g);
+		int err = PTR_ERR(g);
+
+		g = NULL;
+		if (static_key_enabled(&susfs_is_sdcard_android_data_not_decrypted))
+			static_branch_disable(&susfs_is_sdcard_android_data_not_decrypted);
+		return err;
 	}
 
 	ret = watch_one_dir(&g_watch);
+	if (ret) {
+		SUSFS_LOGE("failed to watch %s (%d), stopping sdcard monitor\n",
+					g_watch.path, ret);
+		fsnotify_destroy_group(g);
+		g = NULL;
+		if (static_key_enabled(&susfs_is_sdcard_android_data_not_decrypted))
+			static_branch_disable(&susfs_is_sdcard_android_data_not_decrypted);
+		return ret;
+	}
 
 	SUSFS_LOGI("ret: %d\n", ret);
 
