@@ -343,7 +343,7 @@ static inline int do_ksu_handle_execveat_sucompat(int *fd, const char *filename,
     if (!is_allowed)
         return -EINVAL;
 
-    if (likely(memcmp(filename, su_path, sizeof(su_path))))
+    if (likely(strcmp(filename, su_path)))
         return -EINVAL;
 
     pr_info("do_execveat_common su found\n");
@@ -375,6 +375,7 @@ int ksu_handle_post_execve_common(int *fd, const char **filename, void *argv, vo
     if (likely(!test_thread_flag(TIF_PROC_IN_KSU_EXECVE))) {
         return -EINVAL;
     }
+    clear_thread_flag(TIF_PROC_IN_KSU_EXECVE);
 #ifndef KSU_COMPAT_HAS_SUSFS_INSTALL_SU_FD_DIRECT_CALL
     ksu_install_su_fd();
 #endif
@@ -474,7 +475,7 @@ int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, voi
 {
     struct filename *filename;
     filename = *filename_ptr;
-    if (IS_ERR(filename)) {
+    if (IS_ERR_OR_NULL(filename)) {
         return -EINVAL;
     }
 
@@ -485,7 +486,7 @@ int ksu_handle_post_execveat(int *fd, struct filename **filename_ptr, void *argv
 {
     struct filename *filename;
     filename = *filename_ptr;
-    if (IS_ERR(filename)) {
+    if (IS_ERR_OR_NULL(filename)) {
         return -EINVAL;
     }
 
@@ -527,10 +528,10 @@ int ksu_handle_faccessat(int *dfd, struct filename **filename, int *mode, int *_
         return 0;
     }
 
-    if (unlikely(IS_ERR(*filename) || (*filename)->name == NULL))
+    if (unlikely(IS_ERR_OR_NULL(*filename) || (*filename)->name == NULL))
         return 0;
 
-    if (likely(memcmp((*filename)->name, su_path, sizeof(su_path))))
+    if (likely(strcmp((*filename)->name, su_path)))
         return 0;
 
     old_cred = override_creds(ksu_cred);
@@ -604,11 +605,11 @@ int ksu_handle_stat(int *dfd, struct filename **filename, int *flags)
     if (!ksu_is_allow_uid_for_current(ksu_get_uid_t(current_uid())))
         return 0;
 
-    if (unlikely(IS_ERR(*filename) || (*filename)->name == NULL)) {
+    if (unlikely(IS_ERR_OR_NULL(*filename) || (*filename)->name == NULL)) {
         return 0;
     }
 
-    if (likely(memcmp((*filename)->name, su_path, sizeof(su_path)))) {
+    if (likely(strcmp((*filename)->name, su_path))) {
         return 0;
     }
 
