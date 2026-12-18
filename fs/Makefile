@@ -139,4 +139,11 @@ obj-$(CONFIG_EROFS_FS)		+= erofs/
 CFLAGS_nomount.o		+= -Wno-declaration-after-statement
 obj-$(CONFIG_NOMOUNT)		+= nomount.o
 CFLAGS_nomount.o		+= -std=gnu11
+# Auto-detect API variants (same checks as upstream kernel/src/Makefile)
+ifeq ($(shell grep -qE '\(\*[[:space:]]*__get\)' $(srctree)/include/linux/xattr.h 2>/dev/null && echo 1 || echo 0),1)
+CFLAGS_nomount.o		+= -DNM_HAS_XATTR__GET
+endif
+ifeq ($(shell grep -qE 'vfs_getattr_nosec([^;]*,){3}' $(srctree)/include/linux/fs.h 2>/dev/null && echo 1 || echo 0),1)
+CFLAGS_nomount.o		+= -DNM_HAS_GETATTR_REQUEST_MASK
+endif
 obj-$(CONFIG_DYNAMIC_FSYNC)	+= dynamic_fsync.o
