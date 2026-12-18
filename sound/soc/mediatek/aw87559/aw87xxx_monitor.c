@@ -54,23 +54,25 @@ int aw87xxx_get_battery_capacity(struct aw87xxx *aw87xxx,
 
 	aw_dev_info(aw87xxx->dev, "%s:enter\n", __func__);
 	psy = power_supply_get_by_name(name);
-	if (psy) {
-		ret = power_supply_get_property(psy,
-						POWER_SUPPLY_PROP_CAPACITY,
-						&prop);
-		if (ret < 0) {
-			aw_dev_err(aw87xxx->dev,
-				   "%s: get vbat capacity failed\n", __func__);
-			return -EINVAL;
-		}
-		*vbat_capacity = prop.intval;
-		aw_dev_info(aw87xxx->dev, "The percentage is %d\n",
-			    *vbat_capacity);
-	} else {
+	if (!psy) {
 		aw_dev_err(aw87xxx->dev, "no struct power supply name :%s",
 			   name);
 		return -EINVAL;
 	}
+	ret = power_supply_get_property(psy,
+					POWER_SUPPLY_PROP_CAPACITY,
+					&prop);
+	if (ret < 0) {
+		aw_dev_err(aw87xxx->dev,
+			   "%s: get vbat capacity failed\n", __func__);
+		power_supply_put(psy);
+		return -EINVAL;
+	}
+	*vbat_capacity = prop.intval;
+	aw_dev_info(aw87xxx->dev, "The percentage is %d\n",
+		    *vbat_capacity);
+	power_supply_put(psy);
+
 	return 0;
 }
 

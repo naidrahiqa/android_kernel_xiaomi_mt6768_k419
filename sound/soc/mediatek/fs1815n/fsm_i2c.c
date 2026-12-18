@@ -248,6 +248,8 @@ int fsm_get_amb_tempr(void)
 		vbat = DIV_ROUND_CLOSEST(psp.intval, 1000);
 	}
 #endif
+	if (psy)
+		power_supply_put(psy);
 	pr_info("vbat:%d, tempr:%d", vbat, tempr);
 
 	return tempr;
