@@ -1725,13 +1725,15 @@ static ssize_t pagemap_read(struct file *file, char __user *buf,
 			goto out_free;
 #ifdef CONFIG_KSU_SUSFS_SUS_MAP
 		vma = find_vma(mm, start_vaddr);
-		if (vma && vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
-			goto bypass_orig_flow;
+		if (vma && vma->vm_start <= start_vaddr && vma->vm_file &&
+		    SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))) {
+			/* Report the sus-mapped pages as non-present and stop at the VMA boundary. */
+			if (vma->vm_end < end)
+				end = vma->vm_end;
+			ret = pagemap_pte_hole(start_vaddr, end, &pagemap_walk);
+		} else
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
-		ret = walk_page_range(start_vaddr, end, &pagemap_walk);
-#ifdef CONFIG_KSU_SUSFS_SUS_MAP
-bypass_orig_flow:
-#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
+			ret = walk_page_range(start_vaddr, end, &pagemap_walk);
 		mmap_read_unlock(mm);
 		start_vaddr = end;
 
