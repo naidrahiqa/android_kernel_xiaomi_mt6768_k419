@@ -1387,28 +1387,35 @@ static struct delayed_work nvt_touch_boost_work;
 static unsigned long nvt_touch_boost_last;
 static bool nvt_touch_boost_active;
 static bool nvt_touch_boost_inited;
+static bool nvt_touch_boost_blocked;
 
 static void nvt_touch_boost_work_fn(struct work_struct *work)
 {
 	mutex_lock(&nvt_touch_boost_mutex);
-	if (time_before(jiffies, nvt_touch_boost_last +
+	if (READ_ONCE(nvt_touch_boost_blocked) ||
+	    !time_before(jiffies, nvt_touch_boost_last +
 			msecs_to_jiffies(NVT_TOUCH_BOOST_HOLD_MS))) {
-		if (!nvt_touch_boost_active) {
-			mt_ppm_sysboost_freq(BOOST_BY_INPUT,
-					     NVT_TOUCH_BOOST_FREQ_KHZ);
-			nvt_touch_boost_active = true;
+		if (nvt_touch_boost_active) {
+			mt_ppm_sysboost_freq(BOOST_BY_INPUT, 0);
+			nvt_touch_boost_active = false;
 		}
-		schedule_delayed_work(&nvt_touch_boost_work,
-				      msecs_to_jiffies(NVT_TOUCH_BOOST_POLL_MS));
-	} else if (nvt_touch_boost_active) {
-		mt_ppm_sysboost_freq(BOOST_BY_INPUT, 0);
-		nvt_touch_boost_active = false;
+		mutex_unlock(&nvt_touch_boost_mutex);
+		return;
 	}
+
+	if (!nvt_touch_boost_active) {
+		mt_ppm_sysboost_freq(BOOST_BY_INPUT,
+				     NVT_TOUCH_BOOST_FREQ_KHZ);
+		nvt_touch_boost_active = true;
+	}
+	schedule_delayed_work(&nvt_touch_boost_work,
+			      msecs_to_jiffies(NVT_TOUCH_BOOST_POLL_MS));
 	mutex_unlock(&nvt_touch_boost_mutex);
 }
 
 static void nvt_touch_boost_init(void)
 {
+	WRITE_ONCE(nvt_touch_boost_blocked, false);
 	if (nvt_touch_boost_inited)
 		return;
 	INIT_DELAYED_WORK(&nvt_touch_boost_work, nvt_touch_boost_work_fn);
@@ -1419,6 +1426,8 @@ static void nvt_touch_boost_init(void)
 
 static void nvt_touch_boost_notify(void)
 {
+	if (READ_ONCE(nvt_touch_boost_blocked))
+		return;
 	nvt_touch_boost_last = jiffies;
 	if (!nvt_touch_boost_inited)
 		return;
@@ -2290,7 +2299,7 @@ return:
 static int32_t nvt_ts_remove(struct spi_device *client)
 {
 	NVT_LOG("Removing driver...\n");
-	nvt_touch_boost_stop();
+	WRITE_ONCE(nvt_touch_boost_blocked, true);
 	/*BSP.TP add nvt_irq - 2020.11.11 - Start*/
 	nvt_remove_sysfs(client);
 	/*BSP.TP add nvt_irq - 2020.11.11 - End*/
@@ -2345,6 +2354,7 @@ static int32_t nvt_ts_remove(struct spi_device *client)
 
 	nvt_irq_enable(false);
 	free_irq(client->irq, ts);
+	nvt_touch_boost_stop();
 
 	mutex_destroy(&ts->xbuf_lock);
 	mutex_destroy(&ts->lock);
@@ -2369,8 +2379,9 @@ static void nvt_ts_shutdown(struct spi_device *client)
 {
 	NVT_LOG("Shutdown driver...\n");
 
-	nvt_touch_boost_stop();
+	WRITE_ONCE(nvt_touch_boost_blocked, true);
 	nvt_irq_enable(false);
+	nvt_touch_boost_stop();
 
 #if defined(CONFIG_FB)
 #ifdef _MSM_DRM_NOTIFY_H_
@@ -2441,6 +2452,8 @@ static int32_t nvt_ts_suspend(struct device *dev)
 		NVT_LOG("Touch is already suspend\n");
 		return 0;
 	}
+	WRITE_ONCE(nvt_touch_boost_blocked, true);
+	nvt_touch_boost_stop();
 /* Huaqin modify for HQ-144782 by caogaojie at 2021/07/05 start */
 #if WAKEUP_GESTURE
 	if (nvt_gesture_flag == false)
@@ -2518,6 +2531,8 @@ int32_t nvt_ts_tp_suspend(void)
 		NVT_LOG("Touch is already suspend\n");
 		return 0;
 	}
+	WRITE_ONCE(nvt_touch_boost_blocked, true);
+	nvt_touch_boost_stop();
 #if WAKEUP_GESTURE
 	if (nvt_gesture_flag == false)
 		nvt_irq_enable(false);
@@ -2593,6 +2608,7 @@ return:
 *******************************************************/
 static int32_t nvt_ts_resume(struct device *dev)
 {
+	WRITE_ONCE(nvt_touch_boost_blocked, false);
 	if (bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
 /* Huaqin modify for HQ-144782 by caogaojie at 2021/07/05 start */
@@ -2644,6 +2660,7 @@ static int32_t nvt_ts_resume(struct device *dev)
 
 int32_t nvt_ts_tp_resume(void)
 {
+	WRITE_ONCE(nvt_touch_boost_blocked, false);
 	if (bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
 #if NVT_TOUCH_WDT_RECOVERY
