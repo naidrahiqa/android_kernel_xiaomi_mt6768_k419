@@ -293,7 +293,7 @@ unsigned char aw87xxx_show_current_mode(int32_t channel)
 {
 	struct aw87xxx *aw87xxx;
 	struct list_head *pos;
-	uint8_t ret;
+	uint8_t ret = 0;
 
 	list_for_each(pos, &g_aw87xxx_device_list) {
 		aw87xxx = list_entry(pos, struct aw87xxx, list);
@@ -323,7 +323,7 @@ int aw87xxx_audio_scene_load(uint8_t mode, int32_t channel)
 	struct aw87xxx_scene_param *scene_param;
 	struct list_head *pos;
 	struct aw87xxx *aw87xxx;
-	int ret;
+	int ret = -ENODEV;
 
 	list_for_each(pos, &g_aw87xxx_device_list) {
 		aw87xxx = list_entry(pos, struct aw87xxx, list);
@@ -1403,8 +1403,6 @@ static int aw87xxx_i2c_probe(struct i2c_client *client,
 	}
 
 	aw87xxx = aw87xxx_malloc_init(client);
-	aw87xxx->i2c_seq = aw87xxx->i2c_client->adapter->nr;
-	aw87xxx->i2c_addr = aw87xxx->i2c_client->addr;
 	if (aw87xxx == NULL) {
 		dev_err(&client->dev, "%s: failed to parse device tree node\n",
 			__func__);
@@ -1412,6 +1410,8 @@ static int aw87xxx_i2c_probe(struct i2c_client *client,
 		goto exit_devm_kzalloc_failed;
 	}
 
+	aw87xxx->i2c_seq = aw87xxx->i2c_client->adapter->nr;
+	aw87xxx->i2c_addr = aw87xxx->i2c_client->addr;
 	aw87xxx->dev = &client->dev;
 	i2c_set_clientdata(client, aw87xxx);
 	mutex_init(&aw87xxx->lock);
@@ -1488,10 +1488,17 @@ static int aw87xxx_i2c_remove(struct i2c_client *client)
 {
 	struct aw87xxx *aw87xxx = i2c_get_clientdata(client);
 
+	cancel_delayed_work_sync(&aw87xxx->monitor.work);
+
 	if (gpio_is_valid(aw87xxx->reset_gpio))
 		devm_gpio_free(&client->dev, aw87xxx->reset_gpio);
 
+	mutex_lock(&g_aw87xxx_mutex_lock);
 	list_del(&aw87xxx->list);
+	if (g_aw87xxx_dev_cnt)
+		g_aw87xxx_dev_cnt--;
+	mutex_unlock(&g_aw87xxx_mutex_lock);
+	i2c_set_clientdata(client, NULL);
 	devm_kfree(&client->dev, aw87xxx);
 	aw87xxx = NULL;
 
