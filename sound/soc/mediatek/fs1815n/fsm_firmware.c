@@ -40,6 +40,8 @@ static void fsm_firmware_inited(const struct firmware *cont, void *context)
 
 	if (dev == NULL || cont == NULL) {
 		pr_err("bad parameter");
+		if (cont)
+			release_firmware(cont);
 		return;
 	}
 
