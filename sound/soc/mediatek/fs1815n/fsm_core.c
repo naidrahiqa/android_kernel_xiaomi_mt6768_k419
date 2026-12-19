@@ -908,7 +908,7 @@ int fsm_get_spk_info(fsm_dev_t *fsm_dev, uint16_t info_type)
 		return -EINVAL;
 	}
 	info = (info_list_t *)fsm_get_data_list(fsm_dev, FSM_DSC_SPK_INFO);
-	if (!info || info_type > info->len) {
+	if (!info || info_type >= info->len) {
 		return -EINVAL;
 	}
 	// pr_addr(debug, "spk info len: %d", info->len);
@@ -961,15 +961,118 @@ void fsm_set_presets(void *preset)
 /**
  * fsm device interface for external reference
  */
+static int fsm_validate_section(const uint8_t *base, uint32_t off,
+				uint32_t size, uint32_t type)
+{
+	uint16_t len;
+	uint32_t header_size;
+	uint32_t unit_size;
+
+	switch (type) {
+	case FSM_DSC_SPK_INFO:
+	case FSM_DSC_STEREO_COEF:
+		header_size = sizeof(uint16_t);
+		unit_size = sizeof(uint16_t);
+		break;
+	case FSM_DSC_REG_COMMON:
+		header_size = sizeof(uint16_t);
+		unit_size = sizeof(reg_unit_t);
+		break;
+	case FSM_DSC_REG_SCENES:
+		header_size = sizeof(uint16_t);
+		unit_size = sizeof(regs_unit_t);
+		break;
+	case FSM_DSC_PRESET_EQ:
+		header_size = sizeof(preset_list_t);
+		unit_size = sizeof(uint32_t);
+		break;
+	case FSM_DSC_EXCER_RAM:
+		header_size = sizeof(uint16_t);
+		unit_size = sizeof(uint32_t);
+		break;
+	default:
+		return off < size ? 0 : -EINVAL;
+	}
+
+	if (off > size || size - off < header_size)
+		return -EINVAL;
+	memcpy(&len, base + off, sizeof(len));
+	if (len > (size - off - header_size) / unit_size)
+		return -EINVAL;
+
+	return 0;
+}
+
+static int fsm_validate_preset(const struct preset_file *pfile, uint32_t size)
+{
+	const struct preset_header *hdr = &pfile->hdr;
+	const uint8_t *base = (const uint8_t *)pfile;
+	uint32_t index_end;
+	uint32_t i;
+
+	if (size < sizeof(*hdr) || hdr->size != size || hdr->ndev == 0)
+		return -EINVAL;
+
+	index_end = sizeof(*hdr) + (uint32_t)hdr->ndev * sizeof(fsm_index_t);
+	if (index_end > size)
+		return -EINVAL;
+
+	for (i = 0; i < hdr->ndev; i++) {
+		const fsm_index_t *idx = &pfile->index[i];
+		uint32_t off = idx->offset;
+
+		if (idx->type != FSM_DSC_DEV_INFO) {
+			if (off < index_end || off >= size)
+				return -EINVAL;
+			continue;
+		}
+		if (off < index_end || off > size ||
+		    size - off < sizeof(dev_list_t))
+			return -EINVAL;
+		{
+			const dev_list_t *dev =
+				(const dev_list_t *)(base + off);
+			uint32_t base_off = off + sizeof(dev_list_t);
+			uint32_t ndev_idx = dev->len;
+			uint32_t j;
+
+			if (ndev_idx > (size - base_off) /
+					sizeof(fsm_index_t))
+				return -EINVAL;
+			for (j = 0; j < ndev_idx; j++) {
+				const fsm_index_t *sub = &dev->index[j];
+				uint32_t sub_off;
+
+				if (sub->offset < ndev_idx *
+						sizeof(fsm_index_t))
+					return -EINVAL;
+				if (sub->offset > size - base_off)
+					return -EINVAL;
+				sub_off = base_off + sub->offset;
+				if (fsm_validate_section(base, sub_off, size,
+							 sub->type))
+					return -EINVAL;
+			}
+		}
+	}
+
+	return 0;
+}
+
 int fsm_parse_preset(const void *data, uint32_t size)
 {
 	struct preset_file *pfile;
 	struct preset_header *hdr;
 	uint16_t checksum;
 	int crc_size;
+	int ret;
 
 	if (data == NULL || size == 0) {
 		pr_err("bad parameter, size:%d", size);
+		return -EINVAL;
+	}
+	if (size < sizeof(struct preset_header)) {
+		pr_err("preset too small: %d", size);
 		return -EINVAL;
 	}
 	pfile = fsm_get_presets();
@@ -987,8 +1090,8 @@ int fsm_parse_preset(const void *data, uint32_t size)
 
 	hdr = &pfile->hdr;
 	pr_debug("version : %04X", hdr->version);
-	pr_info("customer: %s", hdr->customer);
-	pr_info("project : %s", hdr->project);
+	pr_info("customer: %.*s", (int)sizeof(hdr->customer), hdr->customer);
+	pr_info("project : %.*s", (int)sizeof(hdr->project), hdr->project);
 	pr_info("date    : %4d%02d%02d-%02d%02d", hdr->date.year, \
 		hdr->date.month, hdr->date.day, hdr->date.hour, hdr->date.min);
 	pr_debug("size    : %d", hdr->size);
@@ -1010,10 +1113,15 @@ int fsm_parse_preset(const void *data, uint32_t size)
 		fsm_free_mem((void **)&pfile);
 /*K19A code for HQ-145950 by zhangpeng at 2021.7.12 end*/
 		return -EINVAL;
-	} else {
-		pr_info("checksum success!");
-		fsm_set_presets(pfile);
 	}
+	ret = fsm_validate_preset(pfile, size);
+	if (ret) {
+		pr_err("invalid preset layout");
+		fsm_free_mem((void **)&pfile);
+		return ret;
+	}
+	pr_info("checksum success!");
+	fsm_set_presets(pfile);
 	fsm_try_init();
 
 	return 0;

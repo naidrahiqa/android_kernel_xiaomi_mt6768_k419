@@ -497,6 +497,7 @@ static int fsm_i2c_probe(struct i2c_client *i2c,
 #if defined(CONFIG_FSM_REGMAP)
 		fsm_regmap_i2c_deinit(fsm_dev->regmap);
 #endif
+		fsm_vddd_off();
 		devm_kfree(&i2c->dev, fsm_dev);
 		return ret;
 	}
