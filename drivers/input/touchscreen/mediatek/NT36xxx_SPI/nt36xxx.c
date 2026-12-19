@@ -24,6 +24,7 @@
 #include <linux/input/mt.h>
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
+#include <linux/workqueue.h>
 /*BSP.Touch - 2020.11.13 - add for hw_info start*/
 #include <linux/string.h>
 #include <linux/hqsysfs.h>
@@ -43,6 +44,7 @@
 /* Huaqin add for HQ-131657 by liunianliang at 2021/06/03 end */
 
 #include "nt36xxx.h"
+#include "mtk_ppm_api.h"
 #if NVT_TOUCH_ESD_PROTECT
 #include <linux/jiffies.h>
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
@@ -1368,6 +1370,75 @@ int32_t nvt_check_palm(uint8_t input_id, uint8_t *data)
 }
 /*BSP.TP - Add pocket mode - 2020.11.26*/
 #define POINT_DATA_LEN 65
+
+/*
+ * Input-driven CPU boost for UI/game responsiveness.
+ * Mirrors the FocalTech touch boost: hold a PPM sysboost floor matching
+ * the vendor INTERACTION hint (1500 MHz little / 1443 MHz big via
+ * RELATION_L) for 800 ms after the last touch. The thermal XM_THERM cap
+ * still wins in PPM.
+ */
+#define NVT_TOUCH_BOOST_FREQ_KHZ	1500000
+#define NVT_TOUCH_BOOST_HOLD_MS		800
+#define NVT_TOUCH_BOOST_POLL_MS		200
+
+static DEFINE_MUTEX(nvt_touch_boost_mutex);
+static struct delayed_work nvt_touch_boost_work;
+static unsigned long nvt_touch_boost_last;
+static bool nvt_touch_boost_active;
+static bool nvt_touch_boost_inited;
+
+static void nvt_touch_boost_work_fn(struct work_struct *work)
+{
+	mutex_lock(&nvt_touch_boost_mutex);
+	if (time_before(jiffies, nvt_touch_boost_last +
+			msecs_to_jiffies(NVT_TOUCH_BOOST_HOLD_MS))) {
+		if (!nvt_touch_boost_active) {
+			mt_ppm_sysboost_freq(BOOST_BY_INPUT,
+					     NVT_TOUCH_BOOST_FREQ_KHZ);
+			nvt_touch_boost_active = true;
+		}
+		schedule_delayed_work(&nvt_touch_boost_work,
+				      msecs_to_jiffies(NVT_TOUCH_BOOST_POLL_MS));
+	} else if (nvt_touch_boost_active) {
+		mt_ppm_sysboost_freq(BOOST_BY_INPUT, 0);
+		nvt_touch_boost_active = false;
+	}
+	mutex_unlock(&nvt_touch_boost_mutex);
+}
+
+static void nvt_touch_boost_init(void)
+{
+	if (nvt_touch_boost_inited)
+		return;
+	INIT_DELAYED_WORK(&nvt_touch_boost_work, nvt_touch_boost_work_fn);
+	nvt_touch_boost_active = false;
+	nvt_touch_boost_last = jiffies;
+	nvt_touch_boost_inited = true;
+}
+
+static void nvt_touch_boost_notify(void)
+{
+	nvt_touch_boost_last = jiffies;
+	if (!nvt_touch_boost_inited)
+		return;
+	if (!delayed_work_pending(&nvt_touch_boost_work))
+		queue_delayed_work(system_wq, &nvt_touch_boost_work, 0);
+}
+
+static void nvt_touch_boost_stop(void)
+{
+	if (!nvt_touch_boost_inited)
+		return;
+	cancel_delayed_work_sync(&nvt_touch_boost_work);
+	mutex_lock(&nvt_touch_boost_mutex);
+	if (nvt_touch_boost_active) {
+		mt_ppm_sysboost_freq(BOOST_BY_INPUT, 0);
+		nvt_touch_boost_active = false;
+	}
+	mutex_unlock(&nvt_touch_boost_mutex);
+}
+
 /*******************************************************
 Description:
 	Novatek touchscreen work function.
@@ -1517,6 +1588,9 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #endif
 
 	input_sync(ts->input_dev);
+
+	if (finger_cnt > 0 && bTouchIsAwake)
+		nvt_touch_boost_notify();
 
 XFER_ERROR:
 
@@ -1979,6 +2053,8 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		goto err_input_register_device_failed;
 	}
 
+	nvt_touch_boost_init();
+
 	//---set int-pin & request irq---
 	client->irq = gpio_to_irq(ts->irq_gpio);
 	if (client->irq) {
@@ -2214,6 +2290,7 @@ return:
 static int32_t nvt_ts_remove(struct spi_device *client)
 {
 	NVT_LOG("Removing driver...\n");
+	nvt_touch_boost_stop();
 	/*BSP.TP add nvt_irq - 2020.11.11 - Start*/
 	nvt_remove_sysfs(client);
 	/*BSP.TP add nvt_irq - 2020.11.11 - End*/
@@ -2292,6 +2369,7 @@ static void nvt_ts_shutdown(struct spi_device *client)
 {
 	NVT_LOG("Shutdown driver...\n");
 
+	nvt_touch_boost_stop();
 	nvt_irq_enable(false);
 
 #if defined(CONFIG_FB)
@@ -2358,6 +2436,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	uint32_t i = 0;
 #endif
 
+	nvt_touch_boost_stop();
 	if (!bTouchIsAwake) {
 		NVT_LOG("Touch is already suspend\n");
 		return 0;
@@ -2434,6 +2513,7 @@ int32_t nvt_ts_tp_suspend(void)
 	uint32_t i = 0;
 #endif
 
+	nvt_touch_boost_stop();
 	if (!bTouchIsAwake) {
 		NVT_LOG("Touch is already suspend\n");
 		return 0;
