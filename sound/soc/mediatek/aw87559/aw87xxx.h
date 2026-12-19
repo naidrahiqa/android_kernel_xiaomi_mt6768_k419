@@ -59,6 +59,7 @@ enum aw87xxx_chip_type {
 enum aw87xxx_fm_version {
 	AW87XXX_OLD_FIRMWARE = 0,
 	AW87XXX_FH_FIRMWARE = 1,
+	AW87XXX_INVALID_FIRMWARE = 2,
 };
 
 enum aw87xxx_chipid {

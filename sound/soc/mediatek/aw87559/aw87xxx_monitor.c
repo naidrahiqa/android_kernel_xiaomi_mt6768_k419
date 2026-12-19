@@ -114,22 +114,33 @@ static int aw87xxx_vbat_monitor_update_vmax(struct aw87xxx *aw87xxx,
 	int i = 0;
 	uint32_t vmax_flag = 0;
 	uint32_t vmax_set = 0;
+	uint32_t min_thr = 0;
+	int step = 0;
 	struct aw87xxx_monitor *monitor = NULL;
+	struct vmax_config *vmax_cfg;
 
 	monitor = &aw87xxx->monitor;
-
-	for (i = 0; i < monitor->vmax_cfg->vmax_cfg_num; i++) {
-		if (vbat_vol > monitor->vmax_cfg->vmax_cfg_total[i].min_thr) {
-			vmax_set = monitor->vmax_cfg->vmax_cfg_total[i].vmax;
-			vmax_flag = 1;
-			aw_dev_dbg(aw87xxx->dev,
-				   "%s: read setting vmax=0x%x, step[%d]: min_thr=%d\n",
-				   __func__, vmax_set, i,
-				   monitor->vmax_cfg->vmax_cfg_total[i].
-				   min_thr);
-			break;
+	mutex_lock(&aw87xxx->cfg_lock);
+	vmax_cfg = monitor->vmax_cfg;
+	if (vmax_cfg) {
+		for (i = 0; i < vmax_cfg->vmax_cfg_num; i++) {
+			if (vbat_vol >
+			    vmax_cfg->vmax_cfg_total[i].min_thr) {
+				vmax_set =
+				    vmax_cfg->vmax_cfg_total[i].vmax;
+				min_thr =
+				    vmax_cfg->vmax_cfg_total[i].min_thr;
+				step = i;
+				vmax_flag = 1;
+				break;
+			}
 		}
 	}
+	mutex_unlock(&aw87xxx->cfg_lock);
+	if (vmax_flag)
+		aw_dev_dbg(aw87xxx->dev,
+			   "%s: read setting vmax=0x%x, step[%d]: min_thr=%d\n",
+			   __func__, vmax_set, step, min_thr);
 	aw_dev_dbg(aw87xxx->dev, "%s:vmax_flag=%d\n", __func__, vmax_flag);
 	if (vmax_flag) {
 		if (monitor->pre_vmax != vmax_set) {
@@ -207,7 +218,10 @@ static int aw87xxx_nodsp_get_vmax(struct aw87xxx *aw87xxx,
 {
 	int ret = -1, i = 0;
 	uint32_t vbat_capacity = 0;
-	struct vmax_config *vmax_cfg = aw87xxx->monitor.vmax_cfg;
+	uint32_t min_thr = 0;
+	int step = -1;
+	int found = 0;
+	struct vmax_config *vmax_cfg;
 
 	ret = aw87xxx_get_battery_capacity(aw87xxx, &vbat_capacity);
 	if (ret < 0)
@@ -215,14 +229,29 @@ static int aw87xxx_nodsp_get_vmax(struct aw87xxx *aw87xxx,
 	aw_dev_info(aw87xxx->dev, "%s: get_battery_capacity is [%d]\n",
 		__func__, vbat_capacity);
 
-	for (i = 0; i < vmax_cfg->vmax_cfg_num; i++) {
-		if (vbat_capacity > vmax_cfg->vmax_cfg_total[i].min_thr) {
-			*vmax_get = vmax_cfg->vmax_cfg_total[i].vmax;
-			aw_dev_info(aw87xxx->dev, "%s: read setting vmax=0x%x, step[%d]: min_thr=%d\n",
-				__func__, *vmax_get, i,
-				vmax_cfg->vmax_cfg_total[i].min_thr);
-			return ret;
+	mutex_lock(&aw87xxx->cfg_lock);
+	vmax_cfg = aw87xxx->monitor.vmax_cfg;
+	if (vmax_cfg) {
+		for (i = 0; i < vmax_cfg->vmax_cfg_num; i++) {
+			if (vbat_capacity >
+			    vmax_cfg->vmax_cfg_total[i].min_thr) {
+				*vmax_get =
+				    vmax_cfg->vmax_cfg_total[i].vmax;
+				min_thr =
+				    vmax_cfg->vmax_cfg_total[i].min_thr;
+				step = i;
+				found = 1;
+				break;
+			}
 		}
+	}
+	mutex_unlock(&aw87xxx->cfg_lock);
+
+	if (found) {
+		aw_dev_info(aw87xxx->dev,
+			    "%s: read setting vmax=0x%x, step[%d]: min_thr=%d\n",
+			    __func__, *vmax_get, step, min_thr);
+		return ret;
 	}
 
 	return -EPERM;
@@ -452,6 +481,16 @@ void aw87xxx_monitor_init(struct aw87xxx_monitor *monitor)
 	}
 }
 
+void aw87xxx_monitor_deinit(struct aw87xxx_monitor *monitor)
+{
+	struct aw87xxx *aw87xxx = container_of(monitor,
+					       struct aw87xxx, monitor);
+
+	sysfs_remove_group(&aw87xxx->dev->kobj,
+			   &aw87xxx_monitor_attr_group);
+	aw87xxx_monitor_stop(monitor);
+}
+
 void aw87xxx_parse_monitor_dt(struct aw87xxx_monitor *monitor)
 {
 	int ret;
@@ -472,7 +511,7 @@ void aw87xxx_parse_monitor_dt(struct aw87xxx_monitor *monitor)
 
 	ret = of_property_read_u32(np, "monitor-timer-val",
 				   &monitor->timer_val);
-	if (ret) {
+	if (ret || !monitor->timer_val) {
 		monitor->timer_val = AW87XXX_MONITOR_DEFAULT_TIMER_VAL;
 		aw_dev_err(aw87xxx->dev,
 			   "%s: monitor-timer-val get failed,user default value!\n",
@@ -484,7 +523,7 @@ void aw87xxx_parse_monitor_dt(struct aw87xxx_monitor *monitor)
 
 	ret = of_property_read_u32(np, "monitor-timer-count-max",
 				   &monitor->timer_cnt_max);
-	if (ret) {
+	if (ret || !monitor->timer_cnt_max) {
 		monitor->timer_cnt_max = AW87XXX_MONITOR_DEFAULT_TIMER_COUNT;
 		aw_dev_err(aw87xxx->dev,
 			   "%s: monitor-timer-count-max get failed,user default config!\n",

@@ -53,6 +53,7 @@ struct aw87xxx_monitor {
 void aw87xxx_monitor_start(struct aw87xxx_monitor *monitor);
 void aw87xxx_monitor_stop(struct aw87xxx_monitor *monitor);
 void aw87xxx_monitor_init(struct aw87xxx_monitor *monitor);
+void aw87xxx_monitor_deinit(struct aw87xxx_monitor *monitor);
 void aw87xxx_parse_monitor_dt(struct aw87xxx_monitor *monitor);
 
 

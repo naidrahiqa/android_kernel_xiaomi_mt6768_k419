@@ -416,6 +416,8 @@ static int aw87xxx_get_parse_fw_way(struct aw87xxx *aw87xxx,
 	aw_dev_info(aw87xxx->dev, "%s enter, %s_i2c%d@0x%02X\n", __func__,
 		    aw87xxx_support_product[aw87xxx->product],
 		    aw87xxx->i2c_seq, aw87xxx->i2c_addr);
+	if (!cont || !cont->data || cont->size < sizeof(check_sum))
+		return AW87XXX_INVALID_FIRMWARE;
 	memcpy(&check_sum, cont->data, sizeof(check_sum));
 	/*check bit */
 	for (i = sizeof(check_sum); i < cont->size; i++)
@@ -440,109 +442,123 @@ static int aw87xxx_parse_add_head_firmware(struct aw87xxx *aw87xxx,
 {
 	int i = 0;
 	int ret = 0;
-	struct ui_frame_header *frame_header;
-	struct aw87xxx_container *curr_scene_cnt;
+	struct ui_frame_header *frame_header = NULL;
+	struct aw87xxx_container *scene_cnt = NULL;
+	struct aw_bin *bin_file = NULL;
+	struct ui_frame_header *old_frame = NULL;
+	struct aw87xxx_container *old_cnt = NULL;
+	struct aw_bin *old_bin = NULL;
+	struct bin_header_info *hdr;
 
 	aw_dev_info(aw87xxx->dev, "%s enter\n", __func__);
-	if (current_scene->bin_file != NULL)
-		current_scene->bin_file = NULL;
-
-	current_scene->bin_file =
-	    kzalloc(sizeof(struct aw_bin) + cont->size, GFP_KERNEL);
-
-	if (!current_scene->bin_file) {
+	if (cont->size < sizeof(u32) || cont->size > UINT_MAX) {
+		aw_dev_err(aw87xxx->dev, "%s: invalid size %zu\n", __func__,
+			   cont->size);
+		return -EINVAL;
+	}
+	bin_file = kzalloc(sizeof(*bin_file) + cont->size, GFP_KERNEL);
+	if (!bin_file) {
 		aw_dev_err(aw87xxx->dev, "%s: Error allocating memory\n",
 			   __func__);
 		return -ENOMEM;
 	}
-
-	memcpy(&current_scene->bin_file->info.data, cont->data, cont->size);
+	bin_file->info.len = (unsigned int)cont->size;
+	memcpy(&bin_file->info.data, cont->data, cont->size);
 
 	spin_lock(&aw87xxx->bin_parse_lock);
-	ret = aw_parsing_bin_file(current_scene->bin_file);
+	ret = aw_parsing_bin_file(bin_file);
 	spin_unlock(&aw87xxx->bin_parse_lock);
 
 	if (ret != 0) {
 		aw_dev_err(aw87xxx->dev, "%s: File to parse bin file %d\n",
 			   __func__, current_scene->scene_mode);
-		return -EPERM;
+		ret = -EPERM;
+		goto err;
 	}
 
-	if (current_scene->frame_header != NULL)
-		current_scene->frame_header = NULL;
+	hdr = &bin_file->header_info[0];
+	if (hdr->reg_byte_len != AW87XXX_ADDR_BYTE_LEN ||
+	    hdr->data_byte_len != AW87XXX_DATA_BYTE_LEN ||
+	    hdr->bin_data_type != AW87XXX_BIN_TYPE_REG) {
+		aw_dev_err(aw87xxx->dev, "%s: %d bin file type mismatch\n",
+			   __func__, hdr->bin_data_type);
+		ret = -EINVAL;
+		goto err;
+	}
+	if (hdr->valid_data_addr > cont->size ||
+	    hdr->valid_data_len > cont->size - hdr->valid_data_addr ||
+	    hdr->valid_data_len > hdr->bin_data_len ||
+	    hdr->valid_data_len > INT_MAX ||
+	    (hdr->valid_data_len & 1)) {
+		aw_dev_err(aw87xxx->dev, "%s: invalid data range\n", __func__);
+		ret = -EINVAL;
+		goto err;
+	}
 
-	frame_header = current_scene->frame_header =
-	    kzalloc(sizeof(struct ui_frame_header), GFP_KERNEL);
+	frame_header = kzalloc(sizeof(*frame_header), GFP_KERNEL);
 	if (!frame_header) {
 		aw_dev_err(aw87xxx->dev, "%s: Error allocating memory\n",
 			   __func__);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err;
 	}
-
-	/*check addr wide, data wide and bin type */
-	if (current_scene->bin_file->header_info[0].reg_byte_len !=
-	    AW87XXX_ADDR_BYTE_LEN
-	    || current_scene->bin_file->header_info[0].data_byte_len !=
-	    AW87XXX_DATA_BYTE_LEN
-	    || current_scene->bin_file->header_info[0].bin_data_type !=
-	    AW87XXX_BIN_TYPE_REG) {
-		aw_dev_err(aw87xxx->dev, "%s: %d bin file type mismatch\n",
-			   __func__,
-			   current_scene->bin_file->header_info[0].
-			   bin_data_type);
-	}
-
-	aw_dev_info(aw87xxx->dev, "%s: bin_fh_ver:0x%08x\n",
-		   __func__,
-		   current_scene->bin_file->header_info[0].header_ver);
-	aw_dev_info(aw87xxx->dev, "%s: ui_ver:0x%08x\n", __func__,
-		   current_scene->bin_file->header_info[0].ui_ver);
-	aw_dev_info(aw87xxx->dev, "%s: bin_data_ver:0x%08x\n", __func__,
-		   current_scene->bin_file->header_info[0].bin_data_ver);
-
-	aw_dev_info(aw87xxx->dev, "%s: reg_byte_len:0x%08x\n", __func__,
-		    current_scene->bin_file->header_info[0].reg_byte_len);
-	aw_dev_info(aw87xxx->dev, "%s: data_byte_len:0x%08x\n", __func__,
-		    current_scene->bin_file->header_info[0].data_byte_len);
-	aw_dev_info(aw87xxx->dev, "%s: bin_data_type:0x%08x\n", __func__,
-		   current_scene->bin_file->header_info[0].bin_data_type);
-
-
-	aw87xxx_parse_chip_name(aw87xxx,
-		(uint32_t *)current_scene->bin_file->header_info[0].chip_type,
-		sizeof(frame_header->chip_name));
-
-	if (current_scene->scene_cnt != NULL)
-		current_scene->scene_cnt = NULL;
-
-	curr_scene_cnt = current_scene->scene_cnt =
-	    kzalloc(current_scene->bin_file->header_info[0].bin_data_len +
-		    sizeof(int), GFP_KERNEL);
-	if (!curr_scene_cnt) {
+	scene_cnt = kzalloc(sizeof(*scene_cnt) + hdr->valid_data_len,
+			    GFP_KERNEL);
+	if (!scene_cnt) {
 		aw_dev_err(aw87xxx->dev, "%s: Error allocating memory\n",
 			   __func__);
-		kfree(frame_header);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err;
 	}
-	curr_scene_cnt->len =
-	    current_scene->bin_file->header_info[0].valid_data_len;
-	memcpy(curr_scene_cnt->data,
-		cont->data + current_scene->bin_file->header_info[0].valid_data_addr,
-		current_scene->bin_file->header_info[0].valid_data_len);
+	scene_cnt->len = hdr->valid_data_len;
+	memcpy(scene_cnt->data, cont->data + hdr->valid_data_addr,
+	       hdr->valid_data_len);
 
-	current_scene->cfg_update_flag = AW87XXX_CFG_OK;
+	aw_dev_info(aw87xxx->dev, "%s: bin_fh_ver:0x%08x\n",
+		   __func__, hdr->header_ver);
+	aw_dev_info(aw87xxx->dev, "%s: ui_ver:0x%08x\n", __func__,
+		   hdr->ui_ver);
+	aw_dev_info(aw87xxx->dev, "%s: bin_data_ver:0x%08x\n", __func__,
+		   hdr->bin_data_ver);
+	aw_dev_info(aw87xxx->dev, "%s: reg_byte_len:0x%08x\n", __func__,
+		    hdr->reg_byte_len);
+	aw_dev_info(aw87xxx->dev, "%s: data_byte_len:0x%08x\n", __func__,
+		    hdr->data_byte_len);
+	aw_dev_info(aw87xxx->dev, "%s: bin_data_type:0x%08x\n", __func__,
+		   hdr->bin_data_type);
+	aw87xxx_parse_chip_name(aw87xxx, (uint32_t *)hdr->chip_type,
+			sizeof(frame_header->chip_name));
 
-	for (i = 0; i < curr_scene_cnt->len; i = i + 2) {
+	for (i = 0; i < scene_cnt->len; i = i + 2) {
 		aw_dev_dbg(aw87xxx->dev,
 			    "%s; mode is %d; addr:0x%02x, data:0x%02x\n",
 			    __func__, current_scene->scene_mode,
-			    curr_scene_cnt->data[i],
-			    curr_scene_cnt->data[i + 1]);
+			    scene_cnt->data[i],
+			    scene_cnt->data[i + 1]);
 	}
+
+	mutex_lock(&aw87xxx->lock);
+	old_frame = current_scene->frame_header;
+	old_cnt = current_scene->scene_cnt;
+	old_bin = current_scene->bin_file;
+	current_scene->frame_header = frame_header;
+	current_scene->scene_cnt = scene_cnt;
+	current_scene->bin_file = bin_file;
+	current_scene->cfg_update_flag = AW87XXX_CFG_OK;
+	mutex_unlock(&aw87xxx->lock);
+	kfree(old_frame);
+	kfree(old_cnt);
+	kfree(old_bin);
 
 	aw_dev_info(aw87xxx->dev, "%s: %s update complete\n",
 		    __func__, aw87xxx->cfg_name[current_scene->scene_mode]);
 	return 0;
+
+err:
+	kfree(frame_header);
+	kfree(scene_cnt);
+	kfree(bin_file);
+	return ret;
 }
 
 static void aw87xxx_parse_non_head_firmware(struct aw87xxx *aw87xxx,
@@ -551,14 +567,19 @@ static void aw87xxx_parse_non_head_firmware(struct aw87xxx *aw87xxx,
 				       const struct firmware *cont)
 {
 	int i = 0;
-	struct aw87xxx_container *scene_cnt;
+	struct aw87xxx_container *scene_cnt = NULL;
+	struct ui_frame_header *old_frame = NULL;
+	struct aw87xxx_container *old_cnt = NULL;
+	struct aw_bin *old_bin = NULL;
 
 	aw_dev_info(aw87xxx->dev, "%s enter\n", __func__);
-	if (current_scene->scene_cnt != NULL)
-		current_scene->scene_cnt = NULL;
-
-	scene_cnt = current_scene->scene_cnt =
-	    kzalloc(cont->size + sizeof(int), GFP_KERNEL);
+	if (cont->size > INT_MAX) {
+		aw_dev_err(aw87xxx->dev, "%s: invalid size %zu\n", __func__,
+			   cont->size);
+		return;
+	}
+	scene_cnt = kzalloc(sizeof(*scene_cnt) + cont->size + 1,
+			    GFP_KERNEL);
 	if (!scene_cnt) {
 		aw_dev_err(aw87xxx->dev, "%s: Error allocating memory\n",
 			   __func__);
@@ -567,13 +588,25 @@ static void aw87xxx_parse_non_head_firmware(struct aw87xxx *aw87xxx,
 
 	scene_cnt->len = cont->size;
 	memcpy(scene_cnt->data, cont->data, cont->size);
-	current_scene->cfg_update_flag = AW87XXX_CFG_OK;
 
 	for (i = 0; i < scene_cnt->len; i = i + 2) {
 		aw_dev_dbg(aw87xxx->dev, "%s: addr:0x%02x, data:0x%02x\n",
 			    __func__, scene_cnt->data[i],
 			    scene_cnt->data[i + 1]);
 	}
+
+	mutex_lock(&aw87xxx->lock);
+	old_frame = current_scene->frame_header;
+	old_cnt = current_scene->scene_cnt;
+	old_bin = current_scene->bin_file;
+	current_scene->frame_header = NULL;
+	current_scene->scene_cnt = scene_cnt;
+	current_scene->bin_file = NULL;
+	current_scene->cfg_update_flag = AW87XXX_CFG_OK;
+	mutex_unlock(&aw87xxx->lock);
+	kfree(old_frame);
+	kfree(old_cnt);
+	kfree(old_bin);
 
 	aw_dev_info(aw87xxx->dev, "%s: %s update complete\n",
 		    __func__, aw87xxx->cfg_name[current_scene->scene_mode]);
@@ -585,13 +618,23 @@ static void aw87xxx_parse_firmware(struct aw87xxx *aw87xxx,
 {
 	int ret;
 
+	if (!cont) {
+		aw_dev_err(aw87xxx->dev, "%s: invalid firmware\n", __func__);
+		return;
+	}
 	ret = aw87xxx_get_parse_fw_way(aw87xxx, cont);
 	if (ret == AW87XXX_OLD_FIRMWARE) {
 		aw87xxx_parse_non_head_firmware(aw87xxx, current_scene, cont);
 		aw_dev_info(aw87xxx->dev, "%s: old bin file", __func__);
 	} else if (ret == AW87XXX_FH_FIRMWARE) {
-		aw87xxx_parse_add_head_firmware(aw87xxx, current_scene, cont);
-		aw_dev_info(aw87xxx->dev, "%s: new bin file", __func__);
+		if (aw87xxx_parse_add_head_firmware(aw87xxx, current_scene,
+						    cont))
+			aw_dev_err(aw87xxx->dev, "%s: failed to parse\n",
+				   __func__);
+		else
+			aw_dev_info(aw87xxx->dev, "%s: new bin file", __func__);
+	} else {
+		aw_dev_err(aw87xxx->dev, "%s: unsupported bin file\n", __func__);
 	}
 	release_firmware(cont);
 }
@@ -628,6 +671,7 @@ static void aw87xxx_scene_cfg_loaded(const struct firmware *cont, void *context)
 	default:
 		pr_err("%s: unsupported scence:%d\n",
 		       __func__, current_scene->scene_mode);
+		release_firmware(cont);
 		return;
 	}
 
@@ -701,6 +745,7 @@ static void aw87xxx_vmax_cfg_loaded(const struct firmware *cont, void *context)
 {
 	struct aw87xxx *aw87xxx = context;
 	struct vmax_config *vmax_cfg = NULL;
+	struct vmax_config *old_cfg = NULL;
 	int vmax_cfg_num = 0, i;
 	int ram_timer_val = 2000;
 
@@ -724,38 +769,47 @@ static void aw87xxx_vmax_cfg_loaded(const struct firmware *cont, void *context)
 		return;
 	}
 
-	if (aw87xxx->monitor.vmax_cfg != NULL)
-		aw87xxx->monitor.vmax_cfg = NULL;
+	if (cont->size == 0 ||
+	    cont->size % sizeof(struct vmax_single_config) ||
+	    cont->size > INT_MAX) {
+		aw_dev_err(aw87xxx->dev, "%s: invalid size %zu\n", __func__,
+			   cont->size);
+		release_firmware(cont);
+		return;
+	}
 
 	vmax_cfg_num = cont->size / sizeof(struct vmax_single_config);
-
-	vmax_cfg = aw87xxx->monitor.vmax_cfg =
-			kzalloc((vmax_cfg_num * sizeof(struct vmax_single_config) +
-					sizeof(vmax_cfg_num)), GFP_KERNEL);
+	vmax_cfg = kzalloc(sizeof(*vmax_cfg) + cont->size, GFP_KERNEL);
 	if (!vmax_cfg) {
 		aw_dev_info(aw87xxx->dev, "%s: vmax_cfg kzalloc failed\n",
 			   __func__);
+		release_firmware(cont);
 		return;
 	}
 
 	vmax_cfg->vmax_cfg_num = vmax_cfg_num;
-	for (i = 0; i < cont->size; i += 8) {
-		vmax_cfg->vmax_cfg_total[i / 8].min_thr =
-		    (cont->data[i + 3] << 24) + (cont->data[i + 2] << 16) +
-		    (cont->data[i + 1] << 8) + (cont->data[i]);
-
-		vmax_cfg->vmax_cfg_total[i / 8].vmax =
-		    (cont->data[i + 7] << 24) + (cont->data[i + 6] << 16) +
-		    (cont->data[i + 5] << 8) + (cont->data[i + 4]);
+	for (i = 0; i < vmax_cfg_num; i++) {
+		vmax_cfg->vmax_cfg_total[i].min_thr =
+		    (cont->data[i * 8 + 3] << 24) +
+		    (cont->data[i * 8 + 2] << 16) +
+		    (cont->data[i * 8 + 1] << 8) + cont->data[i * 8];
+		vmax_cfg->vmax_cfg_total[i].vmax =
+		    (cont->data[i * 8 + 7] << 24) +
+		    (cont->data[i * 8 + 6] << 16) +
+		    (cont->data[i * 8 + 5] << 8) + cont->data[i * 8 + 4];
 
 		aw_dev_info(aw87xxx->dev, "%s: minthr:%d ,vmax:0x%08x\n",
-			    __func__, vmax_cfg->vmax_cfg_total[i / 8].min_thr,
-			    vmax_cfg->vmax_cfg_total[i / 8].vmax);
+			    __func__, vmax_cfg->vmax_cfg_total[i].min_thr,
+			    vmax_cfg->vmax_cfg_total[i].vmax);
 	}
-
 	release_firmware(cont);
 
+	mutex_lock(&aw87xxx->cfg_lock);
+	old_cfg = aw87xxx->monitor.vmax_cfg;
+	aw87xxx->monitor.vmax_cfg = vmax_cfg;
 	aw87xxx->monitor.cfg_update_flag = AW87XXX_CFG_OK;
+	mutex_unlock(&aw87xxx->cfg_lock);
+	kfree(old_cfg);
 
 	aw_dev_info(aw87xxx->dev, "%s: vbat monitor update complete\n",
 		    __func__);
@@ -937,25 +991,32 @@ static void aw87xxx_parse_scene_mode_dt(struct aw87xxx *aw87xxx)
 	}
 }
 
+static void aw87xxx_scene_free(struct aw87xxx_scene_param *scene_param)
+{
+	if (scene_param->frame_header != NULL) {
+		kfree(scene_param->frame_header);
+		scene_param->frame_header = NULL;
+	}
+	if (scene_param->scene_cnt != NULL) {
+		kfree(scene_param->scene_cnt);
+		scene_param->scene_cnt = NULL;
+	}
+	if (scene_param->bin_file != NULL) {
+		kfree(scene_param->bin_file);
+		scene_param->bin_file = NULL;
+	}
+}
+
 static void aw87xxx_cfg_free(struct aw87xxx *aw87xxx)
 {
 	int i;
 	struct aw87xxx_scene_param *scene_param =
 	    &aw87xxx->aw87xxx_scene_ls.aw_off;
+	struct vmax_config *old_vmax;
 
+	mutex_lock(&aw87xxx->lock);
 	for (i = 0; i < AW87XXX_MODE_MAX; i++) {
-		if (scene_param->frame_header != NULL) {
-			kfree(scene_param->frame_header);
-			scene_param->frame_header = NULL;
-		}
-		if (scene_param->scene_cnt != NULL) {
-			kfree(scene_param->scene_cnt);
-			scene_param->scene_cnt = NULL;
-		}
-		if (scene_param->bin_file != NULL) {
-			kfree(scene_param->bin_file);
-			scene_param->bin_file = NULL;
-		}
+		aw87xxx_scene_free(scene_param);
 		aw_dev_info(aw87xxx->dev, "kfree %d cfg",
 			    scene_param->scene_mode);
 		scene_param++;
@@ -964,13 +1025,15 @@ static void aw87xxx_cfg_free(struct aw87xxx *aw87xxx)
 	       sizeof(struct aw87xxx_scene_list));
 	aw87xxx_parse_scene_mode_dt(aw87xxx);
 	aw87xxx->aw87xxx_scene_ls.aw_off.cfg_update_flag = AW87XXX_CFG_WAIT;
+	mutex_unlock(&aw87xxx->lock);
 
-	if (aw87xxx->monitor.vmax_cfg != NULL) {
-		kfree(aw87xxx->monitor.vmax_cfg);
-		aw87xxx->monitor.vmax_cfg = NULL;
-	}
+	mutex_lock(&aw87xxx->cfg_lock);
+	old_vmax = aw87xxx->monitor.vmax_cfg;
+	aw87xxx->monitor.vmax_cfg = NULL;
 	aw87xxx->monitor.cfg_update_flag = AW87XXX_CFG_WAIT;
 	aw87xxx->monitor.update_num = AW87XXX_CFG_NUM_INIT;
+	mutex_unlock(&aw87xxx->cfg_lock);
+	kfree(old_vmax);
 }
 
 /****************************************************************************
@@ -1173,7 +1236,7 @@ static void aw87xxx_int_to_str(struct aw87xxx *aw87xxx)
 
 
 	if (temp_channel >= 0) {
-		snprintf(aw87xxx->channel, sizeof(aw87xxx->channel) + 1, "%d",
+		snprintf(aw87xxx->channel, sizeof(aw87xxx->channel), "%d",
 			 temp_channel);
 		aw_dev_info(aw87xxx->dev, "%s: channel: %s", __func__,
 					aw87xxx->channel);
@@ -1191,7 +1254,7 @@ static void aw87xxx_parse_channel_dt(struct aw87xxx *aw87xxx,
 	aw_dev_info(aw87xxx->dev, "%s enter, dev_i2c%d@0x%02X\n", __func__,
 		    aw87xxx->i2c_seq, aw87xxx->i2c_addr);
 
-	snprintf(aw87xxx->bus_num, sizeof(aw87xxx->bus_num) + 1, "%d",
+	snprintf(aw87xxx->bus_num, sizeof(aw87xxx->bus_num), "%d",
 		 aw87xxx->i2c_seq);
 	if (aw87xxx->i2c_addr == 0x58) {
 		aw87xxx->name_suffix = "58";
@@ -1415,6 +1478,7 @@ static int aw87xxx_i2c_probe(struct i2c_client *client,
 	aw87xxx->dev = &client->dev;
 	i2c_set_clientdata(client, aw87xxx);
 	mutex_init(&aw87xxx->lock);
+	mutex_init(&aw87xxx->cfg_lock);
 	aw87xxx_parse_dt(aw87xxx, np);
 
 	if (gpio_is_valid(aw87xxx->reset_gpio)) {
@@ -1488,7 +1552,12 @@ static int aw87xxx_i2c_remove(struct i2c_client *client)
 {
 	struct aw87xxx *aw87xxx = i2c_get_clientdata(client);
 
-	cancel_delayed_work_sync(&aw87xxx->monitor.work);
+	if (!aw87xxx)
+		return 0;
+	sysfs_remove_group(&client->dev.kobj, &aw87xxx_attribute_group);
+	aw87xxx_monitor_deinit(&aw87xxx->monitor);
+	cancel_delayed_work_sync(&aw87xxx->ram_work);
+	aw87xxx_cfg_free(aw87xxx);
 
 	if (gpio_is_valid(aw87xxx->reset_gpio))
 		devm_gpio_free(&client->dev, aw87xxx->reset_gpio);
