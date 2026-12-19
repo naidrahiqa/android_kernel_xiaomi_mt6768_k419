@@ -237,7 +237,7 @@ static int aw87xxx_audio_off(struct aw87xxx *aw87xxx)
 				   __func__, aw_off->scene_cnt->data[i],
 				   aw_off->scene_cnt->data[i + 1]);
 
-			aw87xxx_i2c_write(aw87xxx,
+			aw87xxx_scene_write(aw87xxx,
 					aw_off->scene_cnt->data[i],
 					aw_off->scene_cnt->data[i + 1]);
 		}
