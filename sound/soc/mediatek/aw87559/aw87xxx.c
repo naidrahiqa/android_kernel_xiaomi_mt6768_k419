@@ -639,38 +639,38 @@ static void aw87xxx_parse_firmware(struct aw87xxx *aw87xxx,
 	release_firmware(cont);
 }
 
+static void aw87xxx_fw_complete(struct aw87xxx *aw87xxx)
+{
+	if (atomic_dec_and_test(&aw87xxx->fw_pending))
+		wake_up_all(&aw87xxx->fw_wait);
+}
+
+static int aw87xxx_request_fw_nowait(struct aw87xxx *aw87xxx,
+				     const char *name, void *context,
+				     void (*callback)(const struct firmware *,
+						      void *))
+{
+	int ret;
+
+	if (READ_ONCE(aw87xxx->removing))
+		return -ENODEV;
+
+	atomic_inc(&aw87xxx->fw_pending);
+	ret = request_firmware_nowait(THIS_MODULE, FW_ACTION_HOTPLUG, name,
+				      aw87xxx->dev, GFP_KERNEL, context,
+				      callback);
+	if (ret)
+		aw87xxx_fw_complete(aw87xxx);
+	return ret;
+}
+
 static void aw87xxx_scene_cfg_loaded(const struct firmware *cont, void *context)
 {
 	int ram_timer_val = 2000;
 	struct aw87xxx_scene_param *current_scene = context;
-	struct aw87xxx *aw87xxx = NULL;
+	struct aw87xxx *aw87xxx = current_scene->owner;
 
-	switch (current_scene->scene_mode) {
-	case AW87XXX_OFF_MODE:
-		aw87xxx = container_of(current_scene,
-				       struct aw87xxx, aw87xxx_scene_ls.aw_off);
-		break;
-	case AW87XXX_MUSIC_MODE:
-		aw87xxx = container_of(current_scene,
-				       struct aw87xxx,
-				       aw87xxx_scene_ls.aw_music);
-		break;
-	case AW87XXX_VOICE_MODE:
-		aw87xxx = container_of(current_scene,
-				       struct aw87xxx,
-				       aw87xxx_scene_ls.aw_voice);
-		break;
-	case AW87XXX_FM_MODE:
-		aw87xxx = container_of(current_scene,
-				       struct aw87xxx, aw87xxx_scene_ls.aw_fm);
-		break;
-	case AW87XXX_RCV_MODE:
-		aw87xxx = container_of(current_scene,
-				       struct aw87xxx, aw87xxx_scene_ls.aw_rcv);
-		break;
-	default:
-		pr_err("%s: unsupported scence:%d\n",
-		       __func__, current_scene->scene_mode);
+	if (!aw87xxx) {
 		release_firmware(cont);
 		return;
 	}
@@ -686,22 +686,25 @@ static void aw87xxx_scene_cfg_loaded(const struct firmware *cont, void *context)
 
 		release_firmware(cont);
 
-		if (current_scene->update_num < AW87XXX_LOAD_CFG_RETRIES) {
+		if (!READ_ONCE(aw87xxx->removing) &&
+		    current_scene->update_num < AW87XXX_LOAD_CFG_RETRIES) {
 			aw_dev_info(aw87xxx->dev,
 				    "%s:restart hrtimer to load firmware\n",
 				    __func__);
 			schedule_delayed_work(&aw87xxx->ram_work,
 					      msecs_to_jiffies(ram_timer_val));
 		}
+		aw87xxx_fw_complete(aw87xxx);
 		return;
 	}
 
 	aw_dev_info(aw87xxx->dev, "%s: loaded %s - size: %zu\n",
 		    __func__, aw87xxx->cfg_name[current_scene->scene_mode],
-		    cont ? cont->size : 0);
+		    cont->size);
 
 	/* aw87xxx ram update */
 	aw87xxx_parse_firmware(aw87xxx, current_scene, cont);
+	aw87xxx_fw_complete(aw87xxx);
 }
 
 static int aw87xxx_scene_update(struct aw87xxx *aw87xxx, uint8_t scence_mode)
@@ -733,12 +736,11 @@ static int aw87xxx_scene_update(struct aw87xxx *aw87xxx, uint8_t scence_mode)
 		return -EINVAL;
 	}
 
-	return request_firmware_nowait(THIS_MODULE,
-				       FW_ACTION_HOTPLUG,
-				       aw87xxx->cfg_name[scence_mode],
-				       aw87xxx->dev,
-				       GFP_KERNEL,
-				       current_scene, aw87xxx_scene_cfg_loaded);
+	current_scene->owner = aw87xxx;
+	return aw87xxx_request_fw_nowait(aw87xxx,
+					 aw87xxx->cfg_name[scence_mode],
+					 current_scene,
+					 aw87xxx_scene_cfg_loaded);
 }
 
 static void aw87xxx_vmax_cfg_loaded(const struct firmware *cont, void *context)
@@ -759,13 +761,15 @@ static void aw87xxx_vmax_cfg_loaded(const struct firmware *cont, void *context)
 
 		release_firmware(cont);
 
-		if (aw87xxx->monitor.update_num < AW87XXX_LOAD_CFG_RETRIES) {
+		if (!READ_ONCE(aw87xxx->removing) &&
+		    aw87xxx->monitor.update_num < AW87XXX_LOAD_CFG_RETRIES) {
 			aw_dev_info(aw87xxx->dev,
 				    "%s:restart hrtimer to load firmware\n",
 				    __func__);
 			schedule_delayed_work(&aw87xxx->ram_work,
 					      msecs_to_jiffies(ram_timer_val));
 		}
+		aw87xxx_fw_complete(aw87xxx);
 		return;
 	}
 
@@ -775,6 +779,7 @@ static void aw87xxx_vmax_cfg_loaded(const struct firmware *cont, void *context)
 		aw_dev_err(aw87xxx->dev, "%s: invalid size %zu\n", __func__,
 			   cont->size);
 		release_firmware(cont);
+		aw87xxx_fw_complete(aw87xxx);
 		return;
 	}
 
@@ -784,6 +789,7 @@ static void aw87xxx_vmax_cfg_loaded(const struct firmware *cont, void *context)
 		aw_dev_info(aw87xxx->dev, "%s: vmax_cfg kzalloc failed\n",
 			   __func__);
 		release_firmware(cont);
+		aw87xxx_fw_complete(aw87xxx);
 		return;
 	}
 
@@ -813,18 +819,15 @@ static void aw87xxx_vmax_cfg_loaded(const struct firmware *cont, void *context)
 
 	aw_dev_info(aw87xxx->dev, "%s: vbat monitor update complete\n",
 		    __func__);
+	aw87xxx_fw_complete(aw87xxx);
 }
 
 static int aw87xxx_vbat_monitor_update(struct aw87xxx *aw87xxx)
 {
 	aw_dev_info(aw87xxx->dev, "%s enter\n", __func__);
 
-	return request_firmware_nowait(THIS_MODULE,
-				FW_ACTION_HOTPLUG,
-				aw87xxx->vmax_cfg_name,
-				aw87xxx->dev,
-				GFP_KERNEL,
-				aw87xxx, aw87xxx_vmax_cfg_loaded);
+	return aw87xxx_request_fw_nowait(aw87xxx, aw87xxx->vmax_cfg_name,
+					 aw87xxx, aw87xxx_vmax_cfg_loaded);
 }
 
 static void aw87xxx_cfg_work_routine(struct work_struct *work)
@@ -1431,6 +1434,8 @@ static struct aw87xxx *aw87xxx_malloc_init(struct i2c_client *client)
 	pr_info("%s enter , client_addr = 0x%02x\n", __func__,
 		aw87xxx->i2c_client->addr);
 	INIT_LIST_HEAD(&aw87xxx->list);
+	init_waitqueue_head(&aw87xxx->fw_wait);
+	atomic_set(&aw87xxx->fw_pending, 0);
 
 	return aw87xxx;
 }
@@ -1554,8 +1559,11 @@ static int aw87xxx_i2c_remove(struct i2c_client *client)
 
 	if (!aw87xxx)
 		return 0;
+	WRITE_ONCE(aw87xxx->removing, true);
 	sysfs_remove_group(&client->dev.kobj, &aw87xxx_attribute_group);
 	aw87xxx_monitor_deinit(&aw87xxx->monitor);
+	cancel_delayed_work_sync(&aw87xxx->ram_work);
+	wait_event(aw87xxx->fw_wait, atomic_read(&aw87xxx->fw_pending) == 0);
 	cancel_delayed_work_sync(&aw87xxx->ram_work);
 	aw87xxx_cfg_free(aw87xxx);
 
