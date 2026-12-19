@@ -742,28 +742,35 @@ static struct delayed_work fts_touch_boost_work;
 static unsigned long fts_touch_boost_last;
 static bool fts_touch_boost_active;
 static bool fts_touch_boost_inited;
+static bool fts_touch_boost_blocked;
 
 static void fts_touch_boost_work_fn(struct work_struct *work)
 {
 	mutex_lock(&fts_touch_boost_mutex);
-	if (time_before(jiffies, fts_touch_boost_last +
+	if (READ_ONCE(fts_touch_boost_blocked) ||
+	    !time_before(jiffies, fts_touch_boost_last +
 			msecs_to_jiffies(FTS_TOUCH_BOOST_HOLD_MS))) {
-		if (!fts_touch_boost_active) {
-			mt_ppm_sysboost_freq(BOOST_BY_INPUT,
-					     FTS_TOUCH_BOOST_FREQ_KHZ);
-			fts_touch_boost_active = true;
+		if (fts_touch_boost_active) {
+			mt_ppm_sysboost_freq(BOOST_BY_INPUT, 0);
+			fts_touch_boost_active = false;
 		}
-		schedule_delayed_work(&fts_touch_boost_work,
-				      msecs_to_jiffies(FTS_TOUCH_BOOST_POLL_MS));
-	} else if (fts_touch_boost_active) {
-		mt_ppm_sysboost_freq(BOOST_BY_INPUT, 0);
-		fts_touch_boost_active = false;
+		mutex_unlock(&fts_touch_boost_mutex);
+		return;
 	}
+
+	if (!fts_touch_boost_active) {
+		mt_ppm_sysboost_freq(BOOST_BY_INPUT,
+				     FTS_TOUCH_BOOST_FREQ_KHZ);
+		fts_touch_boost_active = true;
+	}
+	schedule_delayed_work(&fts_touch_boost_work,
+			      msecs_to_jiffies(FTS_TOUCH_BOOST_POLL_MS));
 	mutex_unlock(&fts_touch_boost_mutex);
 }
 
 static void fts_touch_boost_init(void)
 {
+	WRITE_ONCE(fts_touch_boost_blocked, false);
 	if (fts_touch_boost_inited)
 		return;
 	INIT_DELAYED_WORK(&fts_touch_boost_work, fts_touch_boost_work_fn);
@@ -774,6 +781,8 @@ static void fts_touch_boost_init(void)
 
 static void fts_touch_boost_notify(void)
 {
+	if (READ_ONCE(fts_touch_boost_blocked))
+		return;
 	fts_touch_boost_last = jiffies;
 	if (!fts_touch_boost_inited)
 		return;
@@ -2063,8 +2072,9 @@ err_bus_init:
 static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 {
 	FTS_FUNC_ENTER();
-	fts_touch_boost_stop();
+	WRITE_ONCE(fts_touch_boost_blocked, true);
 	free_irq(ts_data->irq, ts_data);
+	fts_touch_boost_stop();
 
 #if FTS_POINT_REPORT_CHECK_EN
 	fts_point_report_check_exit(ts_data);
@@ -2147,18 +2157,18 @@ static int fts_ts_suspend(struct device *dev)
 	struct fts_ts_data *ts_data = fts_data;
 
 	FTS_FUNC_ENTER();
-	fts_touch_boost_stop();
 	if (ts_data->suspended) {
+		fts_touch_boost_stop();
 		FTS_INFO("Already in suspend state");
 		return 0;
 	}
-
 	if (ts_data->fw_loading) {
 		FTS_INFO("fw upgrade in process, can't suspend");
 		return 0;
 	}
-
-/* Huaqin add for HQ-148570 by jiangyue at 2021/10/15 start */
+	WRITE_ONCE(fts_touch_boost_blocked, true);
+	fts_touch_boost_stop();
+	/* Huaqin add for HQ-148570 by jiangyue at 2021/10/15 start */
 #ifdef CONFIG_MI_ERRFLAG_ESD_CHECK_ENABLE
 	atomic_set(&lcm_ready, 0);
 	FTS_INFO("[ESD] atomic_set(&lcm_ready, 0)\n");
@@ -2199,8 +2209,8 @@ int fts_ts_tp_suspend(void)
 	int ret = 0;
 	struct fts_ts_data *ts_data = fts_data;
 	FTS_FUNC_ENTER();
-	fts_touch_boost_stop();
 	if (ts_data->suspended) {
+		fts_touch_boost_stop();
 		FTS_INFO("Already in suspend state");
 		return 0;
 	}
@@ -2208,6 +2218,8 @@ int fts_ts_tp_suspend(void)
 		FTS_INFO("fw upgrade in process, can't suspend");
 		return 0;
 	}
+	WRITE_ONCE(fts_touch_boost_blocked, true);
+	fts_touch_boost_stop();
 #if FTS_ESDCHECK_EN
 	fts_esdcheck_suspend();
 #endif
@@ -2239,6 +2251,7 @@ static int fts_ts_resume(struct device *dev)
 	struct fts_ts_data *ts_data = fts_data;
 
 	FTS_FUNC_ENTER();
+	WRITE_ONCE(fts_touch_boost_blocked, false);
 	if (!ts_data->suspended) {
 		FTS_DEBUG("Already in awake state");
 		return 0;
@@ -2274,6 +2287,7 @@ int fts_ts_tp_resume(void)
 {
 	struct fts_ts_data *ts_data = fts_data;
 	FTS_FUNC_ENTER();
+	WRITE_ONCE(fts_touch_boost_blocked, false);
 	if (!ts_data->suspended) {
 		FTS_DEBUG("Already in awake state");
 		return 0;
