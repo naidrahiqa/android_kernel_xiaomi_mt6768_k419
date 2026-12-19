@@ -504,6 +504,16 @@ static int fsm_i2c_probe(struct i2c_client *i2c,
 	i2c_set_clientdata(i2c, fsm_dev);
 	pr_addr(info, "index:%d", fsm_dev->id);
 	fsm_dev->fsm_wq = create_singlethread_workqueue("fs16xx");
+	if (fsm_dev->fsm_wq == NULL) {
+		dev_err(&i2c->dev, "create workqueue failed");
+		fsm_remove(fsm_dev);
+#if defined(CONFIG_FSM_REGMAP)
+		fsm_regmap_i2c_deinit(fsm_dev->regmap);
+#endif
+		fsm_vddd_off();
+		devm_kfree(&i2c->dev, fsm_dev);
+		return -ENOMEM;
+	}
 	INIT_DELAYED_WORK(&fsm_dev->monitor_work, fsm_work_monitor);
 	INIT_DELAYED_WORK(&fsm_dev->interrupt_work, fsm_work_interrupt);
 	fsm_request_irq(fsm_dev);

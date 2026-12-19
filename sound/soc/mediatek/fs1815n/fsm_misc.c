@@ -59,6 +59,7 @@ static int fsm_misc_open(struct inode *inode, struct file *filp)
 	fsm_misc = fsm_alloc_mem(sizeof(struct fsm_misc));
 	if (fsm_misc == NULL) {
 		pr_err("allocat memory fail");
+		g_misc_opened = 0;
 		return -EINVAL;
 	}
 	memset(fsm_misc, 0, sizeof(struct fsm_misc));
@@ -105,6 +106,19 @@ static int fsm_misc_set_slave(struct fsm_misc *fsm_misc, uint8_t slave)
 	fsm_misc->addr = slave;
 
 	return 0;
+}
+
+static struct fsm_dev *fsm_misc_get_dev(struct fsm_misc *fsm_misc)
+{
+	int index;
+
+	if (!fsm_misc || fsm_misc->addr < FSM_ADDR_BASE ||
+	    fsm_misc->addr >= FSM_ADDR_BASE + FSM_DEV_MAX) {
+		pr_err("invalid slave address:%02X", fsm_misc ? fsm_misc->addr : 0);
+		return NULL;
+	}
+	index = fsm_misc->addr - FSM_ADDR_BASE;
+	return fsm_misc->fsm_dev[index];
 }
 
 static int fsm_misc_cmd_with_args(unsigned int cmd, uint8_t addr,
@@ -329,6 +343,9 @@ static ssize_t fsm_misc_read(struct file *filp, char __user *buf,
 		pr_err("invalid parameter");
 		return -EINVAL;
 	}
+	if (count == 0) {
+		return 0;
+	}
 	if (count > FSM_I2C_MAX_LEN) {
 		count = FSM_I2C_MAX_LEN;
 	}
@@ -342,7 +359,7 @@ static ssize_t fsm_misc_read(struct file *filp, char __user *buf,
 	}
 	fsm_misc = filp->private_data;
 	do {
-		fsm_dev = fsm_misc->fsm_dev[fsm_misc->addr - FSM_ADDR_BASE];
+		fsm_dev = fsm_misc_get_dev(fsm_misc);
 		if (fsm_dev == NULL || fsm_dev->i2c == NULL) {
 			ret = -EINVAL;
 			break;
@@ -381,6 +398,9 @@ static ssize_t fsm_misc_write(struct file *filp, const char __user *buf,
 		pr_err("invalid parameter");
 		return -EINVAL;
 	}
+	if (count == 0) {
+		return 0;
+	}
 	if (count > FSM_I2C_MAX_LEN) {
 		count = FSM_I2C_MAX_LEN;
 	}
@@ -394,7 +414,7 @@ static ssize_t fsm_misc_write(struct file *filp, const char __user *buf,
 	}
 	fsm_misc = filp->private_data;
 	do {
-		fsm_dev = fsm_misc->fsm_dev[fsm_misc->addr - FSM_ADDR_BASE];
+		fsm_dev = fsm_misc_get_dev(fsm_misc);
 		if (fsm_dev == NULL || fsm_dev->i2c == NULL) {
 			ret = -EINVAL;
 			break;
