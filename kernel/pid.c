@@ -40,6 +40,7 @@
 #include <linux/proc_fs.h>
 #include <linux/file.h>
 #include <linux/ptrace.h>
+#include <linux/security.h>
 #include <linux/anon_inodes.h>
 #include <linux/sched/signal.h>
 #include <linux/sched/task.h>
@@ -539,6 +540,12 @@ static int pidfd_getfd(struct pid *pid, int fd)
 	put_task_struct(task);
 	if (IS_ERR(file))
 		return PTR_ERR(file);
+
+	ret = security_file_receive(file);
+	if (ret) {
+		fput(file);
+		return ret;
+	}
 
 	ret = get_unused_fd_flags(O_CLOEXEC);
 	if (ret < 0) {
