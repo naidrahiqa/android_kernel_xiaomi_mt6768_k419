@@ -4,6 +4,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/module.h>
 #include <linux/math64.h>
 
 #include <mtk_idle.h>
@@ -322,6 +323,9 @@ static void mtk_idle_dump_cnt(int type)
 }
 
 static DEFINE_SPINLOCK(idle_dump_cnt_spin_lock);
+static bool idle_profile_log_enable;
+module_param(idle_profile_log_enable, bool, 0644);
+MODULE_PARM_DESC(idle_profile_log_enable, "Enable periodic SPM idle profile log dump");
 
 void mtk_idle_dump_cnt_in_interval(void)
 {
@@ -329,6 +333,9 @@ void mtk_idle_dump_cnt_in_interval(void)
 	unsigned long long idle_cnt_dump_curr_time = 0;
 	unsigned long flags;
 	bool dump_log = false;
+
+	if (!idle_profile_log_enable)
+		return;
 
 	idle_cnt_dump_curr_time = idle_get_current_time_ms();
 
