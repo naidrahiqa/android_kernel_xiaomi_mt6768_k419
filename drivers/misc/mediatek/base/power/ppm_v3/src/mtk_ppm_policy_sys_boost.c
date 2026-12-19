@@ -544,6 +544,9 @@ static int __init ppm_sysboost_policy_init(void)
 			sysboost_data[i].user_name = "XM_THERM";
 			break;
 		/* C3T code for HQ-223914 by liunianliang at 2022/08/03 end */
+		case BOOST_BY_INPUT:
+			sysboost_data[i].user_name = "INPUT";
+			break;
 		case BOOST_BY_UT:
 		default:
 			sysboost_data[i].user_name = "UT";

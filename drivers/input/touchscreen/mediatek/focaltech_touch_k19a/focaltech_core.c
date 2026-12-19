@@ -52,6 +52,7 @@
 #define FTS_SUSPEND_LEVEL 1	 /* Early-suspend level */
 #endif
 #include "focaltech_core.h"
+#include "mtk_ppm_api.h"
 
 /*****************************************************************************
 * Private constant and macro definitions using #define
@@ -725,6 +726,74 @@ static int fts_input_pen_report(struct fts_ts_data *data)
 }
 #endif
 
+
+/*
+ * Input-driven CPU boost for UI/game responsiveness.
+ * Requests a PPM sysboost floor matching the vendor INTERACTION hint
+ * (1500 MHz little / 1443 MHz big via RELATION_L) and releases it after
+ * the last touch. The thermal XM_THERM max cap still applies in PPM.
+ */
+#define FTS_TOUCH_BOOST_FREQ_KHZ	1500000
+#define FTS_TOUCH_BOOST_HOLD_MS		800
+#define FTS_TOUCH_BOOST_POLL_MS		200
+
+static DEFINE_MUTEX(fts_touch_boost_mutex);
+static struct delayed_work fts_touch_boost_work;
+static unsigned long fts_touch_boost_last;
+static bool fts_touch_boost_active;
+static bool fts_touch_boost_inited;
+
+static void fts_touch_boost_work_fn(struct work_struct *work)
+{
+	mutex_lock(&fts_touch_boost_mutex);
+	if (time_before(jiffies, fts_touch_boost_last +
+			msecs_to_jiffies(FTS_TOUCH_BOOST_HOLD_MS))) {
+		if (!fts_touch_boost_active) {
+			mt_ppm_sysboost_freq(BOOST_BY_INPUT,
+					     FTS_TOUCH_BOOST_FREQ_KHZ);
+			fts_touch_boost_active = true;
+		}
+		schedule_delayed_work(&fts_touch_boost_work,
+				      msecs_to_jiffies(FTS_TOUCH_BOOST_POLL_MS));
+	} else if (fts_touch_boost_active) {
+		mt_ppm_sysboost_freq(BOOST_BY_INPUT, 0);
+		fts_touch_boost_active = false;
+	}
+	mutex_unlock(&fts_touch_boost_mutex);
+}
+
+static void fts_touch_boost_init(void)
+{
+	if (fts_touch_boost_inited)
+		return;
+	INIT_DELAYED_WORK(&fts_touch_boost_work, fts_touch_boost_work_fn);
+	fts_touch_boost_active = false;
+	fts_touch_boost_last = jiffies;
+	fts_touch_boost_inited = true;
+}
+
+static void fts_touch_boost_notify(void)
+{
+	fts_touch_boost_last = jiffies;
+	if (!fts_touch_boost_inited)
+		return;
+	if (!delayed_work_pending(&fts_touch_boost_work))
+		queue_delayed_work(system_wq, &fts_touch_boost_work, 0);
+}
+
+static void fts_touch_boost_stop(void)
+{
+	if (!fts_touch_boost_inited)
+		return;
+	cancel_delayed_work_sync(&fts_touch_boost_work);
+	mutex_lock(&fts_touch_boost_mutex);
+	if (fts_touch_boost_active) {
+		mt_ppm_sysboost_freq(BOOST_BY_INPUT, 0);
+		fts_touch_boost_active = false;
+	}
+	mutex_unlock(&fts_touch_boost_mutex);
+}
+
 static int fts_read_touchdata(struct fts_ts_data *data)
 {
 	int ret = 0;
@@ -861,6 +930,8 @@ static void fts_irq_read_report(void)
 
 	ret = fts_read_parse_touchdata(ts_data);
 	if (ret == 0) {
+		if (ts_data->touch_point > 0)
+			fts_touch_boost_notify();
 		mutex_lock(&ts_data->report_mutex);
 #if FTS_MT_PROTOCOL_B_EN
 		fts_input_report_b(ts_data);
@@ -1685,6 +1756,7 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 	int pdata_size = sizeof(struct fts_ts_platform_data);
 
 	FTS_FUNC_ENTER();
+	fts_touch_boost_init();
 	FTS_INFO("%s", FTS_DRIVER_VERSION);
 #if FOCAL_LOCKDOWN
 	strlcpy(ts_data->fts_lockdowninfo, fts_lockdown, 17);
@@ -1940,6 +2012,7 @@ err_fts_tp_data_dump_proc_init_failed:
 static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 {
 	FTS_FUNC_ENTER();
+	fts_touch_boost_stop();
 
 #if FTS_POINT_REPORT_CHECK_EN
 	fts_point_report_check_exit(ts_data);
@@ -2013,6 +2086,7 @@ static int fts_ts_suspend(struct device *dev)
 	struct fts_ts_data *ts_data = fts_data;
 
 	FTS_FUNC_ENTER();
+	fts_touch_boost_stop();
 	if (ts_data->suspended) {
 		FTS_INFO("Already in suspend state");
 		return 0;

@@ -1,5 +1,7 @@
 # Makefile for the focaltech touchscreen drivers.
 
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat
+
 
 obj-$(CONFIG_TOUCHSCREEN_FTS_XIAOMI)	+=  focaltech_core.o
 obj-$(CONFIG_TOUCHSCREEN_FTS_XIAOMI)	+=  focaltech_ex_fun.o
