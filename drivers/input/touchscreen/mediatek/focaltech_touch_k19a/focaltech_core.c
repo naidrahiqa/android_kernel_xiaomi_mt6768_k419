@@ -2209,6 +2209,8 @@ int fts_ts_tp_suspend(void)
 	int ret = 0;
 	struct fts_ts_data *ts_data = fts_data;
 	FTS_FUNC_ENTER();
+	if (!ts_data)
+		return 0;
 	if (ts_data->suspended) {
 		fts_touch_boost_stop();
 		FTS_INFO("Already in suspend state");
@@ -2287,6 +2289,8 @@ int fts_ts_tp_resume(void)
 {
 	struct fts_ts_data *ts_data = fts_data;
 	FTS_FUNC_ENTER();
+	if (!ts_data)
+		return 0;
 	WRITE_ONCE(fts_touch_boost_blocked, false);
 	if (!ts_data->suspended) {
 		FTS_DEBUG("Already in awake state");
@@ -2383,6 +2387,8 @@ static int fts_ts_probe(struct spi_device *spi)
 	ret = fts_ts_probe_entry(ts_data);
 	if (ret) {
 		FTS_ERROR("Touch Screen(SPI BUS) driver probe fail");
+		fts_data = NULL;
+		spi_set_drvdata(spi, NULL);
 		kfree_safe(ts_data);
 		return ret;
 	}
