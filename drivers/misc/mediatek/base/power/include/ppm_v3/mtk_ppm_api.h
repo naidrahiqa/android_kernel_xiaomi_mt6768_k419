@@ -45,6 +45,7 @@ enum ppm_sysboost_user {
 	/* C3T code for HQ-223914 by liunianliang at 2022/08/03 start */
 	BOOST_BY_XM_THERMAL,
 	/* C3T code for HQ-223914 by liunianliang at 2022/08/03 end */
+	BOOST_BY_INPUT,
 	NR_PPM_SYSBOOST_USER,
 };
 
