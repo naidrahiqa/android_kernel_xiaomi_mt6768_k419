@@ -1,6 +1,8 @@
 #ifndef __AW87XXX_H__
 #define __AW87XXX_H__
 
+#include <linux/atomic.h>
+#include <linux/wait.h>
 #include "aw87xxx_monitor.h"
 
 #define AWINIC_CFG_UPDATE_DELAY
@@ -94,10 +96,13 @@ struct aw87xxx_container {
 	unsigned char data[];
 };
 
+struct aw87xxx;
+
 struct aw87xxx_scene_param {
 	uint8_t scene_mode;
 	uint8_t update_num;
 	uint8_t cfg_update_flag;
+	struct aw87xxx *owner;
 	struct ui_frame_header *frame_header;
 	struct aw87xxx_container *scene_cnt;
 	struct aw_bin *bin_file;
@@ -151,6 +156,9 @@ struct aw87xxx {
 	struct i2c_client *i2c_client;
 	struct device *dev;
 	struct list_head list;
+	wait_queue_head_t fw_wait;
+	atomic_t fw_pending;
+	bool removing;
 	struct aw87xxx_scene_list aw87xxx_scene_ls;
 	struct aw87xxx_reg_param reg_param;
 	struct aw87xxx_monitor monitor;
