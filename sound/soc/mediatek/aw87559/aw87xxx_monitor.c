@@ -52,7 +52,7 @@ int aw87xxx_get_battery_capacity(struct aw87xxx *aw87xxx,
 	union power_supply_propval prop = { 0 };
 	struct power_supply *psy = NULL;
 
-	aw_dev_info(aw87xxx->dev, "%s:enter\n", __func__);
+	aw_dev_dbg(aw87xxx->dev, "%s:enter\n", __func__);
 	psy = power_supply_get_by_name(name);
 	if (!psy) {
 		aw_dev_err(aw87xxx->dev, "no struct power supply name :%s",
@@ -87,8 +87,7 @@ void aw87xxx_monitor_stop(struct aw87xxx_monitor *monitor)
 	aw_dev_info(aw87xxx->dev, "%s enter, dev_i2c%d@0x%02X\n", __func__,
 			aw87xxx->i2c_seq, aw87xxx->i2c_addr);
 
-	if (delayed_work_pending(&aw87xxx->monitor.work))
-		cancel_delayed_work(&aw87xxx->monitor.work);
+	cancel_delayed_work_sync(&aw87xxx->monitor.work);
 }
 
 void aw87xxx_monitor_start(struct aw87xxx_monitor *monitor)
@@ -131,7 +130,7 @@ static int aw87xxx_vbat_monitor_update_vmax(struct aw87xxx *aw87xxx,
 			break;
 		}
 	}
-	pr_info("%s:vmax_flag=%d\n", __func__, vmax_flag);
+	aw_dev_dbg(aw87xxx->dev, "%s:vmax_flag=%d\n", __func__, vmax_flag);
 	if (vmax_flag) {
 		if (monitor->pre_vmax != vmax_set) {
 			ret = aw_set_vmax_to_dsp(vmax_set, aw87xxx->pa_channel);
@@ -162,7 +161,11 @@ static void aw87xxx_monitor_work_func(struct work_struct *work)
 	struct aw87xxx *aw87xxx = container_of(work,
 					       struct aw87xxx, monitor.work.work);
 
-	aw_dev_info(aw87xxx->dev, "%s: enter\n", __func__);
+	aw_dev_dbg(aw87xxx->dev, "%s: enter\n", __func__);
+
+	if (aw87xxx->current_mode == AW87XXX_OFF_MODE ||
+	    aw87xxx->current_mode == AW87XXX_RCV_MODE)
+		return;
 
 	ret = aw87xxx_get_battery_capacity(aw87xxx, &vbat_capacity);
 	if (ret < 0)
@@ -192,8 +195,11 @@ static void aw87xxx_monitor_work_func(struct work_struct *work)
 		aw87xxx->monitor.timer_cnt = 0;
 		aw87xxx->monitor.vbat_sum = 0;
 	}
-	schedule_delayed_work(&aw87xxx->monitor.work,
-				msecs_to_jiffies(aw87xxx->monitor.timer_val));
+	if (aw87xxx->monitor.monitor_flag &&
+	    aw87xxx->current_mode != AW87XXX_OFF_MODE &&
+	    aw87xxx->current_mode != AW87XXX_RCV_MODE)
+		schedule_delayed_work(&aw87xxx->monitor.work,
+					msecs_to_jiffies(aw87xxx->monitor.timer_val));
 }
 
 static int aw87xxx_nodsp_get_vmax(struct aw87xxx *aw87xxx,
