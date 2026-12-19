@@ -61,6 +61,21 @@ typedef unsigned long int aw_uint32;
 				(((aw_uint32)(A) & 0x0000ff00) << 8) | \
 				(((aw_uint32)(A) & 0x000000ff) << 24))
 
+static int aw_bin_range(struct aw_bin *bin, const void *ptr, unsigned int len)
+{
+	const unsigned char *p = ptr;
+	size_t off;
+
+	if (!bin || !ptr)
+		return -1;
+	if (p < bin->info.data)
+		return -1;
+	off = (size_t)(p - bin->info.data);
+	if (off > bin->info.len || len > bin->info.len - off)
+		return -1;
+	return 0;
+}
+
 /**
 *
 * Interface function
@@ -88,22 +103,34 @@ int aw_check_sum(struct aw_bin *bin, int bin_num)
 	unsigned int i = 0;
 	unsigned int sum_data = 0;
 	unsigned int check_sum = 0;
+	unsigned int start;
+	unsigned int total;
 	char *p_check_sum = NULL;
 
 	DBG("enter\n");
+	if (!bin || bin_num < 0 || bin_num >= BIN_NUM_MAX)
+		return -3;
+	if (bin->header_info[bin_num].header_len >
+	    bin->header_info[bin_num].valid_data_addr)
+		return -3;
+	start = bin->header_info[bin_num].valid_data_addr -
+		bin->header_info[bin_num].header_len;
+	if (bin->header_info[bin_num].bin_data_len >
+	    UINT_MAX - bin->header_info[bin_num].header_len)
+		return -3;
+	total = bin->header_info[bin_num].bin_data_len +
+		bin->header_info[bin_num].header_len;
+	if (total < 4 || start > bin->info.len ||
+	    total > bin->info.len - start)
+		return -3;
 
-	p_check_sum =
-	    &(bin->info.data[(bin->header_info[bin_num].valid_data_addr -
-			      bin->header_info[bin_num].header_len)]);
+	p_check_sum = &(bin->info.data[start]);
 	DBG("aw_bin_parse p_check_sum = %p\n", p_check_sum);
 	check_sum = GET_32_DATA(*(p_check_sum + 3),
 				*(p_check_sum + 2),
 				*(p_check_sum + 1), *(p_check_sum));
 
-	for (i = 4;
-	     i <
-	     bin->header_info[bin_num].bin_data_len +
-	     bin->header_info[bin_num].header_len; i++) {
+	for (i = 4; i < total; i++) {
 		sum_data += *(p_check_sum + i);
 	}
 	DBG("aw_bin_parse bin_num=%d, check_sum = 0x%x, sum_data = 0x%x\n",
@@ -137,9 +164,24 @@ int aw_check_register_num_v1(struct aw_bin *bin, int bin_num)
 {
 	unsigned int check_register_num = 0;
 	unsigned int parse_register_num = 0;
+	unsigned int unit_len;
 	char *p_check_sum = NULL;
 
 	DBG("enter\n");
+	if (!bin || bin_num < 0 || bin_num >= BIN_NUM_MAX)
+		return -5;
+	if (bin->header_info[bin_num].bin_data_len < 4)
+		return -5;
+	if (bin->header_info[bin_num].valid_data_addr > bin->info.len ||
+	    bin->info.len - bin->header_info[bin_num].valid_data_addr < 4)
+		return -5;
+	if ((u64)bin->header_info[bin_num].reg_byte_len +
+	    bin->header_info[bin_num].data_byte_len > UINT_MAX)
+		return -5;
+	unit_len = bin->header_info[bin_num].reg_byte_len +
+		bin->header_info[bin_num].data_byte_len;
+	if (!unit_len)
+		return -5;
 
 	p_check_sum =
 	    &(bin->info.data[(bin->header_info[bin_num].valid_data_addr)]);
@@ -148,8 +190,7 @@ int aw_check_register_num_v1(struct aw_bin *bin, int bin_num)
 					 *(p_check_sum + 2),
 					 *(p_check_sum + 1), *(p_check_sum));
 	check_register_num = (bin->header_info[bin_num].bin_data_len - 4) /
-	    (bin->header_info[bin_num].reg_byte_len +
-	     bin->header_info[bin_num].data_byte_len);
+	    unit_len;
 	DBG
 	    ("aw_bin_parse bin_num=%d, parse_register_num = 0x%x, check_register_num = 0x%x\n",
 	     bin_num, parse_register_num, check_register_num);
@@ -175,6 +216,12 @@ int aw_check_dsp_reg_num_v1(struct aw_bin *bin, int bin_num)
 	char *p_check_sum = NULL;
 
 	DBG("enter\n");
+	if (!bin || bin_num < 0 || bin_num >= BIN_NUM_MAX)
+		return -6;
+	if (bin->header_info[bin_num].bin_data_len < 12 ||
+	    bin->header_info[bin_num].valid_data_addr > bin->info.len ||
+	    bin->info.len - bin->header_info[bin_num].valid_data_addr < 12)
+		return -6;
 
 	p_check_sum =
 	    &(bin->info.data[(bin->header_info[bin_num].valid_data_addr)]);
@@ -185,6 +232,8 @@ int aw_check_dsp_reg_num_v1(struct aw_bin *bin, int bin_num)
 	bin->header_info[bin_num].reg_data_byte_len =
 	    GET_32_DATA(*(p_check_sum + 11), *(p_check_sum + 10),
 			*(p_check_sum + 9), *(p_check_sum + 8));
+	if (!bin->header_info[bin_num].reg_data_byte_len)
+		return -6;
 	check_dsp_reg_num =
 	    (bin->header_info[bin_num].bin_data_len -
 	     12) / bin->header_info[bin_num].reg_data_byte_len;
@@ -216,6 +265,12 @@ int aw_check_soc_app_num_v1(struct aw_bin *bin, int bin_num)
 	char *p_check_sum = NULL;
 
 	DBG("enter\n");
+	if (!bin || bin_num < 0 || bin_num >= BIN_NUM_MAX)
+		return -7;
+	if (bin->header_info[bin_num].bin_data_len < 12 ||
+	    bin->header_info[bin_num].valid_data_addr > bin->info.len ||
+	    bin->info.len - bin->header_info[bin_num].valid_data_addr < 12)
+		return -7;
 
 	p_check_sum =
 	    &(bin->info.data[(bin->header_info[bin_num].valid_data_addr)]);
@@ -254,10 +309,14 @@ int aw_check_soc_app_num_v1(struct aw_bin *bin, int bin_num)
 ***bin header 1_0_0
 ***
 ************************/
-void aw_get_single_bin_header_1_0_0(struct aw_bin *bin)
+int aw_get_single_bin_header_1_0_0(struct aw_bin *bin)
 {
 	int i;
 	DBG("enter %s\n", __func__);
+	if (!bin || aw_bin_range(bin, bin->p_addr, 60))
+		return -2;
+	if (bin->all_bin_parse_num >= BIN_NUM_MAX)
+		return -2;
 	bin->header_info[bin->all_bin_parse_num].header_len = 60;
 	bin->header_info[bin->all_bin_parse_num].check_sum =
 	    GET_32_DATA(*(bin->p_addr + 3), *(bin->p_addr + 2),
@@ -296,6 +355,7 @@ void aw_get_single_bin_header_1_0_0(struct aw_bin *bin)
 	bin->header_info[bin->all_bin_parse_num].app_version = 0x00000000;
 	bin->header_info[bin->all_bin_parse_num].valid_data_len = 0x00000000;
 	bin->all_bin_parse_num += 1;
+	return 0;
 }
 
 int aw_parse_each_of_multi_bins_1_0_0(unsigned int bin_num, int bin_serial_num,
@@ -304,20 +364,41 @@ int aw_parse_each_of_multi_bins_1_0_0(unsigned int bin_num, int bin_serial_num,
 	int ret = 0;
 	unsigned int bin_start_addr = 0;
 	unsigned int valid_data_len = 0;
+	unsigned int skip = 0;
 	DBG("aw_bin_parse enter multi bin branch -- %s\n", __func__);
+	if (!bin)
+		return -2;
 	if (!bin_serial_num) {
+		if (aw_bin_range(bin, bin->p_addr, 68))
+			return -2;
 		bin_start_addr = GET_32_DATA(*(bin->p_addr + 67),
 					     *(bin->p_addr + 66),
 					     *(bin->p_addr + 65),
 					     *(bin->p_addr + 64));
-		bin->p_addr += (60 + bin_start_addr);
+		if (bin_start_addr > UINT_MAX - 60)
+			return -2;
+		skip = 60 + bin_start_addr;
+		if (aw_bin_range(bin, bin->p_addr, skip))
+			return -2;
+		bin->p_addr += skip;
+		if (bin->all_bin_parse_num == 0 ||
+		    bin->all_bin_parse_num > BIN_NUM_MAX)
+			return -2;
 		bin->header_info[bin->all_bin_parse_num].valid_data_addr =
 		    bin->header_info[bin->all_bin_parse_num -
 				     1].valid_data_addr + 4 + 8 * bin_num + 60;
 	} else {
+		if (bin->all_bin_parse_num == 0 ||
+		    bin->all_bin_parse_num > BIN_NUM_MAX)
+			return -2;
 		valid_data_len =
 		    bin->header_info[bin->all_bin_parse_num - 1].bin_data_len;
-		bin->p_addr += (60 + valid_data_len);
+		if (valid_data_len > UINT_MAX - 60)
+			return -2;
+		skip = 60 + valid_data_len;
+		if (aw_bin_range(bin, bin->p_addr, skip))
+			return -2;
+		bin->p_addr += skip;
 		bin->header_info[bin->all_bin_parse_num].valid_data_addr =
 		    bin->header_info[bin->all_bin_parse_num -
 				     1].valid_data_addr +
@@ -336,13 +417,21 @@ int aw_get_multi_bin_header_1_0_0(struct aw_bin *bin)
 	int ret = 0;
 	unsigned int bin_num = 0;
 	DBG("aw_bin_parse enter multi bin branch -- %s\n", __func__);
+	if (!bin || aw_bin_range(bin, bin->p_addr, 64))
+		return -2;
 	bin_num = GET_32_DATA(*(bin->p_addr + 63),
 			      *(bin->p_addr + 62),
 			      *(bin->p_addr + 61), *(bin->p_addr + 60));
+	if (bin_num > BIN_NUM_MAX)
+		return -2;
 	if (bin->multi_bin_parse_num == 1) {
+		if (bin->all_bin_parse_num >= BIN_NUM_MAX)
+			return -2;
 		bin->header_info[bin->all_bin_parse_num].valid_data_addr = 60;
 	}
-	aw_get_single_bin_header_1_0_0(bin);
+	ret = aw_get_single_bin_header_1_0_0(bin);
+	if (ret < 0)
+		return ret;
 
 	for (i = 0; i < bin_num; i++) {
 		DBG("aw_bin_parse enter multi bin for is %d\n", i);
@@ -370,6 +459,8 @@ int aw_parse_bin_header_1_0_0(struct aw_bin *bin)
 	int ret = 0;
 	unsigned int bin_data_type;
 	DBG("enter %s\n", __func__);
+	if (!bin || aw_bin_range(bin, bin->p_addr, 12))
+		return -2;
 	bin_data_type = GET_32_DATA(*(bin->p_addr + 11),
 				    *(bin->p_addr + 10),
 				    *(bin->p_addr + 9), *(bin->p_addr + 8));
@@ -382,6 +473,8 @@ int aw_parse_bin_header_1_0_0(struct aw_bin *bin)
 		   one is single bin processing,
 		   and the other is single bin processing in multi bin */
 		DBG("aw_bin_parse enter single bin branch\n");
+		if (bin->all_bin_parse_num >= BIN_NUM_MAX)
+			return -2;
 		bin->single_bin_parse_num += 1;
 		DBG("%s bin->single_bin_parse_num is %d\n", __func__,
 			bin->single_bin_parse_num);
@@ -390,11 +483,15 @@ int aw_parse_bin_header_1_0_0(struct aw_bin *bin)
 					 all_bin_parse_num].valid_data_addr =
 			    60;
 		}
-		aw_get_single_bin_header_1_0_0(bin);
+		ret = aw_get_single_bin_header_1_0_0(bin);
+		if (ret < 0)
+			return ret;
 		break;
 	case DATA_TYPE_MULTI_BINS:
 		/* Get the number of times to enter multi bins */
 		DBG("aw_bin_parse enter multi bin branch\n");
+		if (bin->multi_bin_parse_num >= BIN_NUM_MAX)
+			return -2;
 		bin->multi_bin_parse_num += 1;
 		DBG("%s bin->multi_bin_parse_num is %d\n", __func__,
 			bin->multi_bin_parse_num);
@@ -416,6 +513,8 @@ static int aw_check_bin_header_version(struct aw_bin *bin)
 	int ret = 0;
 	unsigned int header_version = 0;
 
+	if (!bin || aw_bin_range(bin, bin->p_addr, 8))
+		return -1;
 	header_version = GET_32_DATA(*(bin->p_addr + 7),
 				     *(bin->p_addr + 6),
 				     *(bin->p_addr + 5), *(bin->p_addr + 4));
