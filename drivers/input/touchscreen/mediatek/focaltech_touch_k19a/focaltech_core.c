@@ -930,7 +930,7 @@ static void fts_irq_read_report(void)
 
 	ret = fts_read_parse_touchdata(ts_data);
 	if (ret == 0) {
-		if (ts_data->touch_point > 0)
+		if (ts_data->touch_point > 0 && !ts_data->suspended)
 			fts_touch_boost_notify();
 		mutex_lock(&ts_data->report_mutex);
 #if FTS_MT_PROTOCOL_B_EN
@@ -2199,6 +2199,7 @@ int fts_ts_tp_suspend(void)
 	int ret = 0;
 	struct fts_ts_data *ts_data = fts_data;
 	FTS_FUNC_ENTER();
+	fts_touch_boost_stop();
 	if (ts_data->suspended) {
 		FTS_INFO("Already in suspend state");
 		return 0;
