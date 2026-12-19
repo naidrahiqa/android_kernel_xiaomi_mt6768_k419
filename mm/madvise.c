@@ -801,6 +801,7 @@ static long madvise_populate(struct vm_area_struct *vma,
 	struct mm_struct *mm = vma->vm_mm;
 	unsigned long tmp_end;
 	int locked = 1;
+	int unmapped_error = 0;
 	long pages;
 
 	*prev = vma;
@@ -810,6 +811,12 @@ static long madvise_populate(struct vm_area_struct *vma,
 			vma = find_vma(mm, start);
 			if (!vma)
 				return -ENOMEM;
+			if (start < vma->vm_start) {
+				unmapped_error = -ENOMEM;
+				start = vma->vm_start;
+				if (start >= end)
+					return unmapped_error;
+			}
 		}
 
 		tmp_end = min_t(unsigned long, end, vma->vm_end);
@@ -841,7 +848,7 @@ static long madvise_populate(struct vm_area_struct *vma,
 		}
 		start += pages * PAGE_SIZE;
 	}
-	return 0;
+	return unmapped_error;
 }
 
 static long madvise_remove(struct vm_area_struct *vma,
