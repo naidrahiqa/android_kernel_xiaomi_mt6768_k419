@@ -65,6 +65,9 @@ static unsigned long long mcdi_heart_beat_log_prev;
 static DEFINE_SPINLOCK(mcdi_heart_beat_spin_lock);
 
 static unsigned int mcdi_heart_beat_log_dump_thd = 5000;          /* 5 sec */
+static bool mcdi_heart_beat_log_enable;
+module_param(mcdi_heart_beat_log_enable, bool, 0644);
+MODULE_PARM_DESC(mcdi_heart_beat_log_enable, "Enable periodic MCDI heartbeat log dump");
 
 static bool mcdi_stress_en;
 static unsigned int mcdi_stress_us = 10 * 1000;
@@ -567,6 +570,9 @@ void mcdi_heart_beat_log_dump(void)
 	unsigned int cpu_mask = 0;
 	unsigned int cluster_mask = 0;
 	struct mcdi_feature_status feature_stat;
+
+	if (!mcdi_heart_beat_log_enable)
+		return;
 
 	spin_lock_irqsave(&mcdi_heart_beat_spin_lock, flags);
 

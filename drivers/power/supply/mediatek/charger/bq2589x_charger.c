@@ -1395,7 +1395,7 @@ static int bq2589x_charging(struct charger_device *chg_dev, bool enable)
 	else
 		ret = bq2589x_disable_charger(bq);
 
-	pr_info("%s charger %s\n", enable ? "enable" : "disable",
+	pr_debug("%s charger %s\n", enable ? "enable" : "disable",
 	       !ret ? "successfully" : "failed");
 
 	ret = bq2589x_read_byte(bq, BQ2589X_REG_03, &val);
@@ -1411,7 +1411,7 @@ static int bq2589x_enable_hiz(struct charger_device *chg_dev, bool enable)
 {
 	struct bq2589x *bq = dev_get_drvdata(&chg_dev->dev);
 	int ret = 0;
-	pr_info("bq2589x_enable_hiz : %d\n", enable);
+	pr_debug("bq2589x_enable_hiz : %d\n", enable);
 
 	if(enable){
 		ret = bq2589x_enter_hiz_mode(bq);
@@ -1484,7 +1484,7 @@ static int bq2589x_set_ichg(struct charger_device *chg_dev, u32 curr)
 {
 	struct bq2589x *bq = dev_get_drvdata(&chg_dev->dev);
 
-	pr_info("charge curr = %d\n", curr);
+	pr_debug("charge curr = %d\n", curr);
 
 	return bq2589x_set_chargecurrent(bq, curr / 1000);
 }
@@ -1517,7 +1517,7 @@ static int bq2589x_set_vchg(struct charger_device *chg_dev, u32 volt)
 {
 	struct bq2589x *bq = dev_get_drvdata(&chg_dev->dev);
 
-	pr_info("charge volt = %d\n", volt);
+	pr_debug("charge volt = %d\n", volt);
 
 	return bq2589x_set_chargevolt(bq, volt / 1000);
 }
@@ -1543,7 +1543,7 @@ static int bq2589x_set_ivl(struct charger_device *chg_dev, u32 volt)
 {
 	struct bq2589x *bq = dev_get_drvdata(&chg_dev->dev);
 
-	pr_info("vindpm volt = %d\n", volt);
+	pr_debug("vindpm volt = %d\n", volt);
 
 	return bq2589x_set_input_volt_limit(bq, volt / 1000);
 
@@ -1555,7 +1555,7 @@ static int bq2589x_set_icl(struct charger_device *chg_dev, u32 curr)
 	if(curr == 0) {
 		curr = 2000000;
     }
-	pr_info("indpm curr = %d\n", curr);
+	pr_debug("indpm curr = %d\n", curr);
 
 	return bq2589x_set_input_current_limit(bq, curr / 1000);
 }
