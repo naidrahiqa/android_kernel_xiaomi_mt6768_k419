@@ -1089,9 +1089,7 @@ static int fts_input_init(struct fts_ts_data *ts_data)
 	ret = fts_input_pen_init(ts_data);
 	if (ret) {
 		FTS_ERROR("Input-pen device registration failed");
-		input_set_drvdata(input_dev, NULL);
-		input_free_device(input_dev);
-		input_dev = NULL;
+		input_unregister_device(input_dev);
 		return ret;
 	}
 #endif
@@ -1495,27 +1493,31 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
 	pdata->have_key = of_property_read_bool(np, "focaltech,have-key");
 	if (pdata->have_key) {
 		ret = of_property_read_u32(np, "focaltech,key-number", &pdata->key_number);
-		if (ret < 0)
+		if (ret < 0) {
 			FTS_ERROR("Key number undefined!");
-
-		ret = of_property_read_u32_array(np, "focaltech,keys",
-										 pdata->keys, pdata->key_number);
-		if (ret < 0)
-			FTS_ERROR("Keys undefined!");
-		else if (pdata->key_number > FTS_MAX_KEYS)
+			pdata->key_number = 0;
+		} else if (pdata->key_number > FTS_MAX_KEYS) {
 			pdata->key_number = FTS_MAX_KEYS;
+		}
 
-		ret = of_property_read_u32_array(np, "focaltech,key-x-coords",
-										 pdata->key_x_coords,
-										 pdata->key_number);
-		if (ret < 0)
-			FTS_ERROR("Key Y Coords undefined!");
+		if (pdata->key_number > 0) {
+			ret = of_property_read_u32_array(np, "focaltech,keys",
+											 pdata->keys, pdata->key_number);
+			if (ret < 0)
+				FTS_ERROR("Keys undefined!");
 
-		ret = of_property_read_u32_array(np, "focaltech,key-y-coords",
-										 pdata->key_y_coords,
-										 pdata->key_number);
-		if (ret < 0)
-			FTS_ERROR("Key X Coords undefined!");
+			ret = of_property_read_u32_array(np, "focaltech,key-x-coords",
+											 pdata->key_x_coords,
+											 pdata->key_number);
+			if (ret < 0)
+				FTS_ERROR("Key Y Coords undefined!");
+
+			ret = of_property_read_u32_array(np, "focaltech,key-y-coords",
+											 pdata->key_y_coords,
+											 pdata->key_number);
+			if (ret < 0)
+				FTS_ERROR("Key X Coords undefined!");
+		}
 
 		FTS_INFO("VK Number:%d, key:(%d,%d,%d), "
 				 "coords:(%d,%d),(%d,%d),(%d,%d)",
@@ -1754,6 +1756,29 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 {
 	int ret = 0;
 	int pdata_size = sizeof(struct fts_ts_platform_data);
+	bool debug_ok = false;
+	bool sysfs_ok = false;
+#if FTS_POINT_REPORT_CHECK_EN
+	bool point_ok = false;
+#endif
+	bool proc_ok = false;
+	bool ex_mode_ok = false;
+	bool gesture_ok = false;
+#if FTS_TEST_EN
+	bool test_ok = false;
+#endif
+#if FOCAL_LOCKDOWN
+	bool lockdown_ok = false;
+#endif
+#if FTS_ESDCHECK_EN
+	bool esd_ok = false;
+#endif
+#if FTS_TP_SELFTEST
+	bool selftest_ok = false;
+#endif
+#ifdef FTS_TP_DATA_DUMP_EN
+	bool dump_ok = false;
+#endif
 
 	FTS_FUNC_ENTER();
 	fts_touch_boost_init();
@@ -1785,13 +1810,16 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 			memcpy(ts_data->pdata, ts_data->dev->platform_data, pdata_size);
 		} else {
 			FTS_ERROR("platform_data is null");
-			return -ENODEV;
+			ret = -ENODEV;
+			goto err_bus_init;
 		}
 	}
 
 	ts_data->ts_workqueue = create_singlethread_workqueue("fts_wq");
 	if (!ts_data->ts_workqueue) {
 		FTS_ERROR("create fts workqueue fail");
+		ret = -ENOMEM;
+		goto err_bus_init;
 	}
 
 	spin_lock_init(&ts_data->irq_lock);
@@ -1824,9 +1852,9 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 	}
 #if	FTS_TP_SELFTEST
 	ret = fts_tp_selftest_proc_init();
+	selftest_ok = (ret == 0);
 	if (ret != 0) {
 		FTS_ERROR("fts tp selftest porc init failed. ret=%d\n", ret);
-		goto err_tp_selftest_proc_init_failed;
 	}
 #endif
 #if FTS_POWER_SOURCE_CUST_EN
@@ -1850,57 +1878,66 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 	ret = fts_create_apk_debug_channel(ts_data);
 	if (ret) {
 		FTS_ERROR("create apk debug node fail");
+	} else {
+		debug_ok = true;
 	}
 
 	ret = fts_create_sysfs(ts_data);
 	if (ret) {
 		FTS_ERROR("create sysfs node fail");
+	} else {
+		sysfs_ok = true;
 	}
 
 #if FTS_POINT_REPORT_CHECK_EN
 	ret = fts_point_report_check_init(ts_data);
+	point_ok = (ret == 0);
 	if (ret) {
 		FTS_ERROR("init point report check fail");
 	}
 #endif
 	ret = fts_extra_proc_init();
+	proc_ok = (ret == 0);
 	if (ret != 0) {
 		FTS_ERROR("fts extra proc init failed. ret=%d\n", ret);
-		goto err_fts_extra_proc_init_failed;
 	}
 
 	ret = fts_ex_mode_init(ts_data);
+	ex_mode_ok = (ret == 0);
 	if (ret) {
 		FTS_ERROR("init glove/cover/charger fail");
 	}
 #ifdef FTS_TP_DATA_DUMP_EN
 	ret = fts_tp_data_dump_proc_init();
+	dump_ok = (ret == 0);
 	if (ret != 0) {
 		FTS_ERROR("fts extra proc tp data dump failed. ret=%d\n", ret);
-		goto err_fts_tp_data_dump_proc_init_failed;
 	}
 #endif
 	ret = fts_gesture_init(ts_data);
+	gesture_ok = (ret == 0);
 	if (ret) {
 		FTS_ERROR("init gesture fail");
 	}
 
 #if FTS_TEST_EN
 	ret = fts_test_init(ts_data);
+	test_ok = (ret == 0);
 	if (ret) {
 		FTS_ERROR("init production test fail");
 	}
 #endif
 #if FOCAL_LOCKDOWN
 	ret = focal_proc_tp_lockdown_info();
+	lockdown_ok = (ret == 0);
 	if (ret != 0) {
 		FTS_ERROR("focal tp_lockdown_info init failed. ret= %d\n", ret);
-		goto err_lockdown_proc_init_failed;
 	}
 #endif
 
 #if FTS_ESDCHECK_EN
 	ret = fts_esdcheck_init(ts_data);
+	esd_ok = (ret == 0);
 	if (ret) {
 		FTS_ERROR("init esd check fail");
 	}
@@ -1957,6 +1994,41 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 	return 0;
 
 err_irq_req:
+	fts_touch_boost_stop();
+#if FTS_ESDCHECK_EN
+	if (esd_ok)
+		fts_esdcheck_exit(ts_data);
+#endif
+#if FOCAL_LOCKDOWN
+	if (lockdown_ok)
+		focal_lockdown_proc_deinit();
+#endif
+#if FTS_TEST_EN
+	if (test_ok)
+		fts_test_exit(ts_data);
+#endif
+	if (gesture_ok)
+		fts_gesture_exit(ts_data);
+#ifdef FTS_TP_DATA_DUMP_EN
+	if (dump_ok)
+		fts_tp_data_dump_proc_exit();
+#endif
+	if (ex_mode_ok)
+		fts_ex_mode_exit(ts_data);
+	if (proc_ok)
+		fts_extra_proc_deinit();
+#if FTS_TP_SELFTEST
+	if (selftest_ok)
+		fts_tp_selftest_proc_exit();
+#endif
+#if FTS_POINT_REPORT_CHECK_EN
+	if (point_ok)
+		fts_point_report_check_exit(ts_data);
+#endif
+	if (sysfs_ok)
+		fts_remove_sysfs(ts_data);
+	if (debug_ok)
+		fts_release_apk_debug_channel(ts_data);
 #if FTS_POWER_SOURCE_CUST_EN
 err_power_init:
 	fts_power_source_exit(ts_data);
@@ -1971,48 +2043,28 @@ err_gpio_config:
 err_report_buffer:
 	input_unregister_device(ts_data->input_dev);
 #if FTS_PEN_EN
-	input_unregister_device(ts_data->pen_dev);
+	if (ts_data->pen_dev)
+		input_unregister_device(ts_data->pen_dev);
 #endif
 err_input_init:
-	if (ts_data->ts_workqueue)
-		destroy_workqueue(ts_data->ts_workqueue);
 err_bus_init:
+	if (ts_data->ts_workqueue) {
+		destroy_workqueue(ts_data->ts_workqueue);
+		ts_data->ts_workqueue = NULL;
+	}
 	kfree_safe(ts_data->bus_tx_buf);
 	kfree_safe(ts_data->bus_rx_buf);
 	kfree_safe(ts_data->pdata);
 
 	FTS_FUNC_EXIT();
 	return ret;
-err_fts_extra_proc_init_failed:
-	fts_extra_proc_deinit();
-	FTS_FUNC_EXIT();
-	return ret;
-
-#if FOCAL_LOCKDOWN
-err_lockdown_proc_init_failed:
-	focal_lockdown_proc_deinit();
-	FTS_FUNC_EXIT();
-	return ret;
-#endif
-#if	FTS_TP_SELFTEST
-err_tp_selftest_proc_init_failed:
-	fts_tp_selftest_proc_exit();
-	FTS_FUNC_EXIT();
-	return ret;
-#endif
-
-#ifdef FTS_TP_DATA_DUMP_EN
-err_fts_tp_data_dump_proc_init_failed:
-	fts_tp_data_dump_proc_exit();
-	FTS_FUNC_EXIT();
-	return ret;
-#endif
 }
 
 static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 {
 	FTS_FUNC_ENTER();
 	fts_touch_boost_stop();
+	free_irq(ts_data->irq, ts_data);
 
 #if FTS_POINT_REPORT_CHECK_EN
 	fts_point_report_check_exit(ts_data);
@@ -2027,15 +2079,22 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 #if FTS_TEST_EN
 	fts_test_exit(ts_data);
 #endif
+#if FTS_TP_SELFTEST
+	fts_tp_selftest_proc_exit();
+#endif
+	fts_extra_proc_deinit();
+#ifdef FTS_TP_DATA_DUMP_EN
+	fts_tp_data_dump_proc_exit();
+#endif
+#if FOCAL_LOCKDOWN
+	focal_lockdown_proc_deinit();
+#endif
 
 #if FTS_ESDCHECK_EN
 	fts_esdcheck_exit(ts_data);
 #endif
 
 	fts_gesture_exit(ts_data);
-	fts_bus_exit(ts_data);
-
-	free_irq(ts_data->irq, ts_data);
 	input_unregister_device(ts_data->input_dev);
 #if FTS_PEN_EN
 	input_unregister_device(ts_data->pen_dev);
@@ -2043,6 +2102,8 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 
 	if (ts_data->ts_workqueue)
 		destroy_workqueue(ts_data->ts_workqueue);
+
+	fts_bus_exit(ts_data);
 
 #if defined(CONFIG_FB)
 	if (fb_unregister_client(&ts_data->fb_notif))
