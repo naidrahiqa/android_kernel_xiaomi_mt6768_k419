@@ -4111,29 +4111,33 @@ static int futex_parse_waitv(struct futex_vector *futexv,
 	return 0;
 }
 
-SYSCALL_DEFINE5(futex_waitv, struct futex_waitv __user *, waiters,
-		unsigned int, nr_futexes, unsigned int, flags,
-		struct timespec __user *, timeout, clockid_t, clockid)
+static int futex_waitv_check_args(struct futex_waitv __user *waiters,
+				  unsigned int nr_futexes, unsigned int flags,
+				  bool has_timeout, clockid_t clockid)
 {
-	struct hrtimer_sleeper to, *to_p = NULL;
-	struct futex_vector *futexv;
-	struct timespec ts;
-	ktime_t t;
-	int ret;
-
 	if (flags)
 		return -EINVAL;
 	if (!nr_futexes || nr_futexes > FUTEX_WAITV_MAX || !waiters)
 		return -EINVAL;
+	if (has_timeout && clockid != CLOCK_REALTIME &&
+	    clockid != CLOCK_MONOTONIC)
+		return -EINVAL;
+	return 0;
+}
+
+static int futex_waitv_do(struct futex_waitv __user *waiters,
+			  unsigned int nr_futexes, struct timespec *timeout,
+			  clockid_t clockid)
+{
+	struct hrtimer_sleeper to, *to_p = NULL;
+	struct futex_vector *futexv;
+	ktime_t t;
+	int ret;
 
 	if (timeout) {
-		if (clockid != CLOCK_REALTIME && clockid != CLOCK_MONOTONIC)
+		if (!timespec_valid(timeout))
 			return -EINVAL;
-		if (copy_from_user(&ts, timeout, sizeof(ts)))
-			return -EFAULT;
-		if (!timespec_valid(&ts))
-			return -EINVAL;
-		t = timespec_to_ktime(ts);
+		t = timespec_to_ktime(*timeout);
 		to_p = &to;
 		hrtimer_init_on_stack(&to.timer, clockid, HRTIMER_MODE_ABS);
 		hrtimer_init_sleeper(to_p, current);
@@ -4155,6 +4159,27 @@ SYSCALL_DEFINE5(futex_waitv, struct futex_waitv __user *, waiters,
 	}
 	kfree(futexv);
 	return ret;
+}
+
+SYSCALL_DEFINE5(futex_waitv, struct futex_waitv __user *, waiters,
+		unsigned int, nr_futexes, unsigned int, flags,
+		struct timespec __user *, timeout, clockid_t, clockid)
+{
+	struct timespec ts, *tsp = NULL;
+	int ret;
+
+	ret = futex_waitv_check_args(waiters, nr_futexes, flags,
+				     timeout != NULL, clockid);
+	if (ret)
+		return ret;
+
+	if (timeout) {
+		if (copy_from_user(&ts, timeout, sizeof(ts)))
+			return -EFAULT;
+		tsp = &ts;
+	}
+
+	return futex_waitv_do(waiters, nr_futexes, tsp, clockid);
 }
 
 SYSCALL_DEFINE6(futex, u32 __user *, uaddr, int, op, u32, val,
@@ -4378,6 +4403,27 @@ COMPAT_SYSCALL_DEFINE6(futex, u32 __user *, uaddr, int, op, u32, val,
 		val2 = (int) (unsigned long) utime;
 
 	return do_futex(uaddr, op, val, tp, uaddr2, val2, val3);
+}
+
+COMPAT_SYSCALL_DEFINE5(futex_waitv, struct futex_waitv __user *, waiters,
+		unsigned int, nr_futexes, unsigned int, flags,
+		struct old_timespec32 __user *, timeout, clockid_t, clockid)
+{
+	struct timespec ts, *tsp = NULL;
+	int ret;
+
+	ret = futex_waitv_check_args(waiters, nr_futexes, flags,
+				     timeout != NULL, clockid);
+	if (ret)
+		return ret;
+
+	if (timeout) {
+		if (compat_get_timespec(&ts, timeout))
+			return -EFAULT;
+		tsp = &ts;
+	}
+
+	return futex_waitv_do(waiters, nr_futexes, tsp, clockid);
 }
 #endif /* CONFIG_COMPAT */
 

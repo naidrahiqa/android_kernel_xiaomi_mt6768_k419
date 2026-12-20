@@ -26,6 +26,7 @@
 #include <linux/mmu_notifier.h>
 #include <linux/page_idle.h>
 #include <linux/uio.h>
+#include <linux/compat.h>
 #include <linux/pid.h>
 #include <linux/ptrace.h>
 #include <linux/sched/mm.h>
@@ -1203,33 +1204,20 @@ SYSCALL_DEFINE3(madvise, unsigned long, start, size_t, len_in, int, behavior)
 	return do_madvise(current->mm, start, len_in, behavior);
 }
 
-SYSCALL_DEFINE5(process_madvise, int, pidfd, const struct iovec __user *, vec,
-		size_t, vlen, int, behavior, unsigned int, flags)
+static ssize_t do_process_madvise(int pidfd, struct iov_iter *iter,
+				  int behavior)
 {
-	ssize_t ret;
-	struct iovec iovstack[UIO_FASTIOV], iovec;
-	struct iovec *iov = iovstack;
-	struct iov_iter iter;
+	struct iovec iovec;
 	struct pid *pid;
 	struct task_struct *task;
 	struct mm_struct *mm;
 	size_t total_len;
 	unsigned int f_flags;
-
-	if (flags != 0) {
-		ret = -EINVAL;
-		goto out;
-	}
-
-	ret = import_iovec(READ, vec, vlen, ARRAY_SIZE(iovstack), &iov, &iter);
-	if (ret < 0)
-		goto out;
+	ssize_t ret = 0;
 
 	pid = pidfd_get_pid(pidfd, &f_flags);
-	if (IS_ERR(pid)) {
-		ret = PTR_ERR(pid);
-		goto free_iov;
-	}
+	if (IS_ERR(pid))
+		return PTR_ERR(pid);
 
 	task = get_pid_task(pid, PIDTYPE_PID);
 	if (!task) {
@@ -1248,27 +1236,68 @@ SYSCALL_DEFINE5(process_madvise, int, pidfd, const struct iovec __user *, vec,
 		goto release_task;
 	}
 
-	total_len = iov_iter_count(&iter);
+	total_len = iov_iter_count(iter);
 
-	while (iov_iter_count(&iter)) {
-		iovec = iov_iter_iovec(&iter);
+	while (iov_iter_count(iter)) {
+		iovec = iov_iter_iovec(iter);
 		ret = do_madvise(mm, (unsigned long)iovec.iov_base,
 				 iovec.iov_len, behavior);
 		if (ret < 0)
 			break;
-		iov_iter_advance(&iter, iovec.iov_len);
+		iov_iter_advance(iter, iovec.iov_len);
 	}
 
 	if (ret == 0)
-		ret = total_len - iov_iter_count(&iter);
+		ret = total_len - iov_iter_count(iter);
 
 	mmput(mm);
 release_task:
 	put_task_struct(task);
 put_pid:
 	put_pid(pid);
-free_iov:
-	kfree(iov);
-out:
 	return ret;
 }
+
+SYSCALL_DEFINE5(process_madvise, int, pidfd, const struct iovec __user *, vec,
+		size_t, vlen, int, behavior, unsigned int, flags)
+{
+	ssize_t ret;
+	struct iovec iovstack[UIO_FASTIOV];
+	struct iovec *iov = iovstack;
+	struct iov_iter iter;
+
+	if (flags != 0)
+		return -EINVAL;
+
+	ret = import_iovec(READ, vec, vlen, ARRAY_SIZE(iovstack), &iov, &iter);
+	if (ret < 0)
+		return ret;
+
+	ret = do_process_madvise(pidfd, &iter, behavior);
+	kfree(iov);
+	return ret;
+}
+
+#ifdef CONFIG_COMPAT
+COMPAT_SYSCALL_DEFINE5(process_madvise, int, pidfd,
+		const struct compat_iovec __user *, vec, compat_size_t, vlen,
+		int, behavior, unsigned int, flags)
+{
+	ssize_t ret;
+	struct iovec iovstack[UIO_FASTIOV];
+	struct iovec *iov = iovstack;
+	struct iov_iter iter;
+
+	if (flags != 0)
+		return -EINVAL;
+
+	ret = compat_import_iovec(READ, vec, vlen, ARRAY_SIZE(iovstack),
+				  &iov, &iter);
+	if (ret < 0)
+		return ret;
+
+	ret = do_process_madvise(pidfd, &iter, behavior);
+	kfree(iov);
+	return ret;
+}
+#endif
