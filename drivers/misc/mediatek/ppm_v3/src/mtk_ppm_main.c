@@ -3,7 +3,6 @@
  * Copyright (c) 2019 MediaTek Inc.
  */
 
-#define DEBUG 1
 /* system includes */
 #include <linux/kernel.h>
 #include <linux/module.h>
