@@ -2,6 +2,7 @@ kernelsu-objs := core/init.o
 kernelsu-objs += policy/allowlist.o
 kernelsu-objs += policy/app_profile.o
 kernelsu-objs += policy/feature.o
+kernelsu-objs += policy/uid_policy.o
 kernelsu-objs += feature/sucompat.o
 kernelsu-objs += feature/kernel_umount.o
 kernelsu-objs += feature/sulog.o
@@ -12,7 +13,9 @@ kernelsu-objs += feature/module_blacklist.o
 kernelsu-objs += hook/setuid_hook.o
 
 ifndef CONFIG_KSU_DISABLE_MANAGER
+ifeq ($(CONFIG_KSU_MULTI_MANAGER_SUPPORT),y)
 kernelsu-objs += feature/dynamic_manager.o
+endif
 kernelsu-objs += manager/apk_sign.o
 kernelsu-objs += manager/throne_tracker.o
 kernelsu-objs += manager/manager.o
@@ -43,10 +46,8 @@ ifdef CONFIG_ARM64
 kernelsu-objs += compat/apatch_conflict.o
 endif
 
-ccflags-y += -Wno-implicit-function-declaration -Wno-strict-prototypes -Wno-missing-prototypes
-ccflags-y += $(call cc-disable-warning, int-conversion)
+ccflags-y += -Wno-strict-prototypes -Wno-missing-prototypes
 ccflags-y += -Wno-declaration-after-statement -Wno-unused-function -Wno-unused-variable -Wno-missing-braces
-ccflags-y += -Wno-int-to-pointer-cast -Wno-declaration-after-statement
 
 ccflags-y += -I$(srctree)/security/selinux -I$(srctree)/security/selinux/include
 ccflags-y += -I$(srctree)/$(src) -I$(srctree)/$(src)/include
@@ -63,13 +64,15 @@ KSU_SRC := $(realpath $(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 # In-tree copy: drivers/bakasu has no .git of its own, so every version field
 # is pinned statically instead of being derived from git history. On sync,
 # update BAKASU_REV_COUNT (facts) and re-check KSU_VERSION together. Upstream
-# formula: KSU_VERSION = 30000 + rev-count + 700 (= 35304 at rev 4604), and the
-# installed manager APK must report versionCode >= KSU_VERSION or root dies
+# formula: KSU_VERSION = 30000 + rev-count + 700 (= 35348 at rev 4648).
+# KSU_VERSION is deliberately held at 35304 because the installed manager APK
+# is versionCode 35304 (and the latest release manager v1.0.0 is 35341, still
+# below 35348). Bump only together with a newer manager; otherwise root dies
 # with "manager needs update" (docs/issues/0008).
-BAKASU_REV_COUNT := 4604
+BAKASU_REV_COUNT := 4648
 KSU_VERSION := 35304
-KSU_TAG_NAME := v4.2.0-rc3
-KSU_COMMIT_SHA := 8b98ae91
+KSU_TAG_NAME := v1.0.0
+KSU_COMMIT_SHA := fa2d5e6d
 KSU_BRANCH_NAME := main
 
 # call subst to process placeholders
