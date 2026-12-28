@@ -1210,6 +1210,19 @@ SYSCALL_DEFINE2(process_mrelease, int, pidfd, unsigned int, flags)
 		ret = -EINTR;
 		goto drop_mm;
 	}
+
+	/*
+	 * MMF_OOM_SKIP is set by exit_mmap() under mmap write lock;
+	 * the initial check under task_lock can race with it. Recheck
+	 * here, under the mmap lock, like the internal oom_reaper
+	 * does, and skip reaping an mm that is already being torn
+	 * down.
+	 */
+	if (test_bit(MMF_OOM_SKIP, &mm->flags)) {
+		mmap_read_unlock(mm);
+		goto drop_mm;
+	}
+
 	if (!__oom_reap_task_mm(mm))
 		ret = -EAGAIN;
 	mmap_read_unlock(mm);
