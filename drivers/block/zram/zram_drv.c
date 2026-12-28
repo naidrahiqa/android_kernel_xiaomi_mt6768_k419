@@ -1243,14 +1243,14 @@ static int __zram_bvec_read(struct zram *zram, struct page *page, u32 index,
 		zram_accessed(zram, index);
 	if (zram_test_flag(zram, index, ZRAM_WB)) {
 		struct bio_vec bvec;
+		unsigned long blk_idx = zram_get_element(zram, index);
 
 		zram_slot_unlock(zram, index);
 
 		bvec.bv_page = page;
 		bvec.bv_len = PAGE_SIZE;
 		bvec.bv_offset = 0;
-		return read_from_bdev(zram, &bvec,
-				zram_get_element(zram, index),
+		return read_from_bdev(zram, &bvec, blk_idx,
 				bio, partial_io);
 	}
 
