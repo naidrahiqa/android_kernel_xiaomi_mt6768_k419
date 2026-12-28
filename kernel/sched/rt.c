@@ -1772,6 +1772,8 @@ static int find_lowest_rq(struct task_struct *task)
 
 	if (pod_is_ready()) {
 		for_each_perf_domain_ascending(domain) {
+			if (domain_cnt >= ARRAY_SIZE(tmp_domain))
+				break;
 			tmp_domain[domain_cnt] = domain;
 			domain_cnt++;
 		}
