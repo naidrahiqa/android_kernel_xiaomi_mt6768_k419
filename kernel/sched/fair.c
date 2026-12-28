@@ -6748,8 +6748,18 @@ int select_max_spare_capacity(struct task_struct *p, int target)
 	/* if max_spare_cpu exist, choose it. */
 	if (max_spare_cpu > -1)
 		return max_spare_cpu;
-	else
+
+	/*
+	 * No candidate in the target cluster. task_cpu(p) may be
+	 * offline or outside the task's current affinity mask (both
+	 * can change while the task sleeps); only keep it when it is
+	 * still a legal placement, otherwise fall back to target.
+	 */
+	if (cpu_online(task_cpu(p)) &&
+	    cpumask_test_cpu(task_cpu(p), tsk_cpus_allow))
 		return task_cpu(p);
+
+	return target;
 }
 
 static int
