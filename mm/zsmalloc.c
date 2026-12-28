@@ -2074,6 +2074,14 @@ static int zs_page_migrate(struct address_space *mapping, struct page *newpage,
 				goto unpin_objects;
 		}
 		pos += class->size;
+		/*
+		 * A huge-object page holds exactly one object and
+		 * obj_to_head() returns the same handle for every
+		 * offset, so pinning more than once just fails on the
+		 * already-pinned handle. Stop after the first.
+		 */
+		if (PageHugeObject(page))
+			break;
 	}
 
 	/*
