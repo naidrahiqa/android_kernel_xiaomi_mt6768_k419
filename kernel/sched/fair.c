@@ -7676,7 +7676,14 @@ unlock:
 		return best_energy_cpu;
 
 #ifdef CONFIG_MTK_SCHED_LB_ENHANCEMENT
-	if (prev_energy > best_energy)
+	/*
+	 * Same gate as the upstream #else below, as documented
+	 * above: only migrate off prev_cpu when the saving is
+	 * worth it (>6%). prev_energy > best_energy alone chases
+	 * noise-level differences between wakeups and bounces
+	 * periodic tasks between clusters.
+	 */
+	if ((prev_energy - best_energy) > (prev_energy >> 4))
 		return best_energy_cpu;
 
 	/* aovid round off or the task util is too small */
