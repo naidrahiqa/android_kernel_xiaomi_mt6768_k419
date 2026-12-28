@@ -222,6 +222,12 @@ bool is_intra_domain(int prev, int target)
 	if (!perf_domain)
 		return 0;
 
-	return cpumask_test_cpu(target, &perf_domain->cpus);
+	/*
+	 * Test possible_cpus, not cpus: cpus is the online mask
+	 * snapshot taken at init time and is never updated on
+	 * cpu_up/cpu_down, so a cpu that came online after init
+	 * would be misclassified as inter-domain here.
+	 */
+	return cpumask_test_cpu(target, &perf_domain->possible_cpus);
 }
 #endif
