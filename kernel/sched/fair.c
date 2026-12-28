@@ -6604,14 +6604,27 @@ int find_best_idle_cpu(struct task_struct *p, bool prefer_idle)
 {
 	int i;
 	int best_idle_cpu = -1;
+	int min_cap;
+	bool prefer_big;
 	struct cpumask *tsk_cpus_allow = &p->cpus_allowed;
-	int min_cap = capacity_orig_of(0);
-	int prefer_big = prefer_idle && (task_util(p) > min_cap);
 	struct perf_order_domain *domain;
+	struct perf_order_domain *slowest;
 	struct list_head *pos;
 
 	if (!pod_is_ready())
 		return best_idle_cpu;
+
+	/*
+	 * prefer_big threshold is the slowest domain's capacity.
+	 * perf_order_domains is sorted fastest-first, so the slowest
+	 * domain is the list tail; don't assume cpu0 belongs to it.
+	 * Domains in the list always span at least one cpu.
+	 */
+	slowest = list_last_entry(&perf_order_domains,
+				  struct perf_order_domain,
+				  perf_order_domains);
+	min_cap = capacity_orig_of(cpumask_first(&slowest->possible_cpus));
+	prefer_big = prefer_idle && (task_util(p) > min_cap);
 
 	/*
 	 * perf_order_domains is sorted fastest first
