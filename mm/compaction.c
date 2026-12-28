@@ -1642,6 +1642,14 @@ static enum compact_result compact_zone(struct zone *zone, struct compact_contro
 	INIT_LIST_HEAD(&cc->freepages);
 	INIT_LIST_HEAD(&cc->migratepages);
 
+	/*
+	 * Proactive compaction reuses one compact_control across
+	 * zones. A contended flag left over from a previous zone makes
+	 * __compact_finished() report COMPACT_CONTENDED immediately,
+	 * silently skipping this zone for the rest of the pass.
+	 */
+	cc->contended = false;
+
 	cc->migratetype = gfpflags_to_migratetype(cc->gfp_mask);
 	ret = compaction_suitable(zone, cc->order, cc->alloc_flags,
 							cc->classzone_idx);
