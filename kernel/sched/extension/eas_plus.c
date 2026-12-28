@@ -94,8 +94,10 @@ int perf_domain_compare(void *priv, struct list_head *a, struct list_head *b)
 void init_perf_order_domains(struct perf_domain *pd)
 {
 	struct perf_order_domain *domain;
+	struct perf_order_domain *tmp;
 	struct upower_tbl *tbl;
 	int cpu;
+	bool failed = false;
 
 	pr_info("Initializing perf order domain:\n");
 
@@ -107,14 +109,32 @@ void init_perf_order_domains(struct perf_domain *pd)
 	for (; pd; pd = pd->next) {
 		domain = (struct perf_order_domain *)
 			kmalloc(sizeof(struct perf_order_domain), GFP_KERNEL);
-		if (domain) {
-			cpumask_copy(&domain->possible_cpus,
-					perf_domain_span(pd));
-			cpumask_and(&domain->cpus, cpu_online_mask,
-				&domain->possible_cpus);
-			list_add(&domain->perf_order_domains,
-					&perf_order_domains);
+		if (!domain) {
+			failed = true;
+			break;
 		}
+		cpumask_copy(&domain->possible_cpus,
+				perf_domain_span(pd));
+		cpumask_and(&domain->cpus, cpu_online_mask,
+			&domain->possible_cpus);
+		list_add(&domain->perf_order_domains,
+				&perf_order_domains);
+	}
+
+	if (failed) {
+		/*
+		 * A partial domain list would leave cpus without a
+		 * perf_order_cpu_domain and publish pod_ready with holes
+		 * in it. Drop the whole list and stay not-ready instead;
+		 * callers all handle !pod_is_ready().
+		 */
+		list_for_each_entry_safe(domain, tmp, &perf_order_domains,
+					 perf_order_domains) {
+			list_del(&domain->perf_order_domains);
+			kfree(domain);
+		}
+		pr_info("Perf order domain allocation failed, not ready!\n");
+		return;
 	}
 
 	if (list_empty(&perf_order_domains)) {
@@ -158,12 +178,17 @@ EXPORT_SYMBOL(init_perf_order_domains);
 /* Check if cpu is in fastest perf_order_domain */
 inline unsigned int cpu_is_fastest(int cpu)
 {
+	struct perf_order_domain *domain;
 	struct list_head *pos;
 
 	if (!pod_is_ready())
-		return -1;
+		return 0;
 
-	pos = &perf_order_cpu_domain(cpu)->perf_order_domains;
+	domain = perf_order_cpu_domain(cpu);
+	if (!domain)
+		return 0;
+
+	pos = &domain->perf_order_domains;
 	return pos == perf_order_domains.next;
 }
 EXPORT_SYMBOL(cpu_is_fastest);
@@ -171,12 +196,17 @@ EXPORT_SYMBOL(cpu_is_fastest);
 /* Check if cpu is in slowest perf_order_domain */
 inline unsigned int cpu_is_slowest(int cpu)
 {
+	struct perf_order_domain *domain;
 	struct list_head *pos;
 
 	if (!pod_is_ready())
-		return -1;
+		return 0;
 
-	pos = &perf_order_cpu_domain(cpu)->perf_order_domains;
+	domain = perf_order_cpu_domain(cpu);
+	if (!domain)
+		return 0;
+
+	pos = &domain->perf_order_domains;
 	return list_is_last(pos, &perf_order_domains);
 }
 EXPORT_SYMBOL(cpu_is_slowest);
@@ -189,6 +219,8 @@ bool is_intra_domain(int prev, int target)
 		return 0;
 
 	perf_domain = per_cpu(perf_order_cpu_domain, prev);
+	if (!perf_domain)
+		return 0;
 
 	return cpumask_test_cpu(target, &perf_domain->cpus);
 }
