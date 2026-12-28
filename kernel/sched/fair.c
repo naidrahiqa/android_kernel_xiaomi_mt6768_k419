@@ -6613,13 +6613,18 @@ int find_best_idle_cpu(struct task_struct *p, bool prefer_idle)
 	if (!pod_is_ready())
 		return best_idle_cpu;
 
+	/*
+	 * perf_order_domains is sorted fastest first
+	 * (perf_domain_compare() in eas_plus.c), so the first idle
+	 * cpu seen is in the biggest domain and the last one is in
+	 * the smallest.
+	 */
 	list_for_each(pos, &perf_order_domains) {
 		domain = list_entry(pos, struct perf_order_domain,
 					perf_order_domains);
 		for_each_cpu(i, &domain->possible_cpus) {
 
-			/* tsk with prefer idle to find bigger idle cpu */
-			if (!cpu_online(i) || 
+			if (!cpu_online(i) ||
 					!cpumask_test_cpu(i, tsk_cpus_allow))
 				continue;
 
@@ -6634,7 +6639,7 @@ int find_best_idle_cpu(struct task_struct *p, bool prefer_idle)
 			 */
 			if (idle_cpu(i)) {
 				best_idle_cpu = i;
-				if (!prefer_big)
+				if (prefer_big)
 					goto find_idle_cpu;
 			}
 		}
