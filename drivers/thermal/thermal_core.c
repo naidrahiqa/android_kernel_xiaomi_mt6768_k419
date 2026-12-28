@@ -23,6 +23,8 @@
 #include <net/genetlink.h>
 #include <linux/suspend.h>
 #include <linux/cpu_cooling.h>
+#include <linux/cpufreq.h>
+#include <linux/ctype.h>
 #ifdef CONFIG_FB
 #include <linux/fb.h>
 #include <linux/notifier.h>
@@ -1322,19 +1324,42 @@ cpu_limits_store(struct device *dev,
 {
 	unsigned int cpu;
 	unsigned int max;
+	unsigned int cluster;
+	unsigned int cluster_max = 0;
+	struct cpufreq_policy *policy;
+	int n = 0;
 
-	if (sscanf(buf, "cpu%u %u", &cpu, &max) != CPU_LIMITS_PARAM_NUM) {
-		pr_err("input param error, can not prase param\n");
-		return -EINVAL;
+	/*
+	 * Width-limited conversions keep the values from wrapping u32:
+	 * a wrapped max would become -1 ("no limit") in the int
+	 * parameter of mt_ppm_sysboost_set_freq_limit().
+	 */
+	if (sscanf(buf, "cpu%8u %9u%n", &cpu, &max, &n) != CPU_LIMITS_PARAM_NUM)
+		goto invalid;
+
+	while (n < len && isspace(buf[n]))
+		n++;
+	if (n != len || cpu >= num_possible_cpus() || !max || (int)max < 0)
+		goto invalid;
+
+	cluster = (cpu <= 5) ? 0 : 1;
+
+	policy = cpufreq_cpu_get(cpu);
+	if (policy) {
+		cluster_max = policy->cpuinfo.max_freq;
+		cpufreq_cpu_put(policy);
 	}
-	if (cpu >= 0 && cpu <= 5)
-		cpu = 0;
-	else
-		cpu = 1;
+	if (cluster_max && max > cluster_max)
+		return -ERANGE;
 
-	mt_ppm_sysboost_set_freq_limit(BOOST_BY_XM_THERMAL, cpu, -1, max);
+	mt_ppm_sysboost_set_freq_limit(BOOST_BY_XM_THERMAL, cluster, -1,
+					(int)max);
 
 	return len;
+
+invalid:
+	pr_err("input param error, can not parse param\n");
+	return -EINVAL;
 }
 
 static DEVICE_ATTR(cpu_limits, 0664,
