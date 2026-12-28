@@ -472,9 +472,16 @@ int spi_multipin_loopback_transfer(int len, int xfer_speed)
 	void *rx_buf;
 	int i, err = 0;
 
+	if (len <= 0 || xfer_speed <= 0)
+		return -EINVAL;
+
 	pr_info("%s entry...\n", __func__);
 	tx_buf = kzalloc(len, GFP_KERNEL);
 	rx_buf = kzalloc(len, GFP_KERNEL);
+	if (!tx_buf || !rx_buf) {
+		ret = -ENOMEM;
+		goto tail;
+	}
 	for (i = 0; i < len; i++)
 		*((char *)tx_buf + i) = i%255;
 	memset(rx_buf, 0, len);
