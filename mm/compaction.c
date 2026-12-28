@@ -1446,8 +1446,15 @@ static enum compact_result __compact_finished(struct zone *zone,
 			return COMPACT_SUCCESS;
 
 #ifdef CONFIG_CMA
-		/* MIGRATE_MOVABLE can fallback on MIGRATE_CMA */
+		/*
+		 * MIGRATE_MOVABLE can fall back on MIGRATE_CMA, but only
+		 * when the allocation is allowed to use CMA pages at all
+		 * (ALLOC_CMA); with restrict_cma_redirect a movable
+		 * allocation without __GFP_CMA never gets ALLOC_CMA and
+		 * must not be told compaction is done.
+		 */
 		if (migratetype == MIGRATE_MOVABLE &&
+			(cc->alloc_flags & ALLOC_CMA) &&
 			!list_empty(&area->free_list[MIGRATE_CMA]))
 			return COMPACT_SUCCESS;
 #endif
