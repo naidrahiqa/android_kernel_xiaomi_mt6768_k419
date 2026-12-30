@@ -65,12 +65,11 @@ KSU_SRC := $(realpath $(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 # is pinned statically instead of being derived from git history. On sync,
 # update BAKASU_REV_COUNT (facts) and re-check KSU_VERSION together. Upstream
 # formula: KSU_VERSION = 30000 + rev-count + 700 (= 35354 at rev 4654).
-# KSU_VERSION is deliberately held at 35348 because the installed manager APK
-# is versionCode 35348, below the rev-4654 formula value 35354. Bump only
-# together with a newer manager; otherwise root dies with "manager needs
-# update" (docs/issues/0008).
+# KSU_VERSION 35354 matches the rev-4654 formula; the installed manager APK
+# must be versionCode >= 35354 or root dies with "manager needs update"
+# (docs/issues/0008).
 BAKASU_REV_COUNT := 4654
-KSU_VERSION := 35348
+KSU_VERSION := 35354
 KSU_TAG_NAME := v1.0.0
 KSU_COMMIT_SHA := 177b0144
 KSU_BRANCH_NAME := main
